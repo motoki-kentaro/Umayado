@@ -16,7 +16,8 @@
 | [UniDic](https://clrd.ninjal.ac.jp/unidic/)（Copyright (c) 2011-2017, The UniDic Consortium。[unidic-lite](https://github.com/polm/unidic-lite) 1.0.8 の中のもの） | 漢字の読みの辞書（任意、試作）。同じ道具が、ライセンスの本文と一緒に取る | BSD、LGPL、GPL から選ぶ（BSD として使う）。取り出しに使う unidic-lite は MIT |
 | ALSA（libasound） | OS のものを使う | LGPL-2.1-or-later |
 
-組み立て済みの本体を配るときは、下の Rust の部品のライセンスの本文も、一緒に配る必要があります。
+組み立て済みの本体には、下の Rust の部品と Rust の標準ライブラリのライセンスの本文（`umayado-licenses.txt`）を付けて配ります。
+`install.sh` は、本体と一緒に `~/.local/share/umayado` に置きます。
 
 ## 本体に入る Rust の部品（67）
 

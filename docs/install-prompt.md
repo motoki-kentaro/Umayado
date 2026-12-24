@@ -1,5 +1,5 @@
 【自分のAIを、好きな名前で呼べるようにするプロンプト】
-版: 2026-12-24 第4版
+版: 2026-12-25 第5版
 「おーい○○、電気つけて」と声で呼べるようにします。
 使うのは Umayado（厩戸）という無料のソフトです（試作版、MITライセンス）。
 Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
@@ -10,7 +10,7 @@ Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
 
 # 依頼: Umayado（厩戸）を私の Linux 機に入れて、あなたを名前で呼べるようにして
 
-この文書の版: 2026-12-24 第4版。最新版は配布元の docs/install-prompt.md にあります。
+この文書の版: 2026-12-25 第5版。最新版は配布元の docs/install-prompt.md にあります。
 
 あなたは私のAIアシスタントです。私の Raspberry Pi か Linux PC に、名前を聞き取るソフト「Umayado」を入れる手伝いをしてください。
 
@@ -47,12 +47,12 @@ arecord -l
 arecord -L | grep -xE 'pipewire|pulse'; wpctl status
 systemctl list-units --type=service --state=running | grep -iE 'wake|voice|muse'
 systemctl is-active musegadget; ls -d /opt/musegadget
-command -v git curl gcc pkg-config cargo rustc tmux; rustc --version
+command -v git curl tmux
 free -h; df -h ~
 ```
 
 - 必要: 64ビットの Linux（aarch64 か x86_64）、glibc 2.28 以上の見込み、マイク
-- 組み立てに必要: Rust 1.92 以上、gcc、pkg-config、ALSA の開発用ファイル
+- Rust や gcc は、ふつうは要らない。install.sh が組み立て済みの本体を取ってくる
 - マイクは、次のどちらかがあればよい。どちらもなければ、そこで止めて私に伝える
   - `arecord -l` に出る、直接つながったマイク
   - スマホをマイクにしているときなど、PipeWire か PulseAudio を通すマイク。`arecord -L` に `pipewire` か `pulse` があり、そのマイクが「既定の入力」になっていること（PipeWire なら `wpctl status` の Sources で `*` が付いたもの）。違っていたら、勝手に変えず、私に聞く
@@ -62,12 +62,13 @@ free -h; df -h ~
 
 ## 手順2: 入れる
 
-Rust がないか古いときは、https://rustup.rs/ の公式の手順を私に示し、了承を得てから入れてください。
-
 ```sh
 git clone https://github.com/motoki-kentaro/Umayado.git ~/Umayado
 cd ~/Umayado && ./install.sh
 ```
+
+install.sh は、組み立て済みの本体を GitHub の Releases から取り、中身（SHA-256）を確かめて入れます。Rust は要りません。
+「組み立て済みを取れませんでした」と出て、Rust や gcc を求められたら、そこで止まって私に伝えてください。ネットワークの問題なら直してからやり直し、まだ配っていない版なら、ソースから組み立てるか（Rust 1.92 以上などが要る。Rust は https://rustup.rs/ の公式の手順で入れる）、待つかを私が決めます。
 
 install.sh は、計算の部品（ONNX Runtime）と音のモデルを取る前に質問します。端末がないと「いいえ」になるので、下の「質問に答える方法」で実行してください。
 
