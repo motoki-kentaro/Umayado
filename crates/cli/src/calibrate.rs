@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use umayado_core::{Config, HighPass};
@@ -97,11 +97,57 @@ pub fn without(
         .collect()
 }
 
+/// 計算の進み具合。遅い機械では 10 分を超えるので、止まっていないことと残りの目安を出す。
+struct Progress {
+    /// ファイルごとの大きさ（音の長さの代わり）と、済んだ割合。
+    files: Vec<(f64, f64)>,
+    start: Instant,
+    next: Instant,
+}
+
+/// 最初に知らせるまでと、その後の間隔。
+const PROGRESS_FIRST: Duration = Duration::from_secs(10);
+const PROGRESS_EVERY: Duration = Duration::from_secs(30);
+
+impl Progress {
+    fn new(wavs: &[PathBuf]) -> Self {
+        let size = |p: &PathBuf| std::fs::metadata(p).map_or(0.0, |m| m.len() as f64);
+        let start = Instant::now();
+        Self {
+            files: wavs.iter().map(|p| (size(p), 0.0)).collect(),
+            start,
+            next: start + PROGRESS_FIRST,
+        }
+    }
+
+    /// `i` 番のファイルが `part`（0〜1）まで済んだ。知らせる時なら、その 1 行を返す。
+    fn update(&mut self, i: usize, part: f64, now: Instant) -> Option<String> {
+        self.files[i].1 = part.min(1.0);
+        if now < self.next {
+            return None;
+        }
+        let total: f64 = self.files.iter().map(|f| f.0).sum();
+        let done = self.files.iter().map(|f| f.0 * f.1).sum::<f64>() / total;
+        if !(done > 0.0 && done < 1.0) {
+            return None;
+        }
+        self.next = now + PROGRESS_EVERY;
+        let left = (now - self.start).as_secs_f64() * (1.0 - done) / done;
+        let left = if left < 60.0 {
+            "1 分以内".to_string()
+        } else {
+            format!("約 {:.0} 分", left / 60.0)
+        };
+        Some(format!("  計算中 {:.0}%（残り {left}）", done * 100.0))
+    }
+}
+
 /// 全部の窓の距離を、近い順に返す。
 pub fn scan(cfg: &Config, enroll: &Path, wavs: &[PathBuf]) -> Result<Vec<Near>> {
     let mut cfg = cfg.clone();
     cfg.wake.use_calibrated = false;
     let rate = cfg.features.sample_rate;
+    let progress = Mutex::new(Progress::new(wavs));
     let next = Mutex::new(0usize);
     let found = Mutex::new(Vec::<Near>::new());
     let work = || -> Result<()> {
@@ -120,10 +166,15 @@ pub fn scan(cfg: &Config, enroll: &Path, wavs: &[PathBuf]) -> Result<Vec<Near>> 
             let mut hp = HighPass::new(&cfg.highpass, rate)?;
             det.reset();
             let (mut buf, mut steps, mut ev) = (Vec::new(), Vec::new(), Vec::new());
-            for c in x.chunks(rate as usize) {
+            for (k, c) in x.chunks(rate as usize).enumerate() {
                 buf.clear();
                 hp.process_into(c, &mut buf);
                 det.push(&buf, &mut steps, &mut ev)?;
+                let part = ((k + 1) * rate as usize) as f64 / x.len() as f64;
+                let line = progress.lock().unwrap().update(i, part, Instant::now());
+                if let Some(l) = line {
+                    println!("{l}");
+                }
             }
             let mut out = found.lock().unwrap();
             for s in steps {
@@ -189,6 +240,29 @@ mod tests {
         assert!((threshold(&cfg, 0.1) - 0.09).abs() < 1e-12);
         // 静かな部屋（いちばん近い音でも遠い）では、上限で止める。
         assert_eq!(threshold(&cfg, 0.3), cfg.wake.max_threshold);
+    }
+
+    #[test]
+    fn progress_shows_share_and_time_left() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut p = Progress {
+            files: vec![(300.0, 0.0), (100.0, 0.0)],
+            start: t0,
+            next: t0 + PROGRESS_FIRST,
+        };
+        assert_eq!(p.update(1, 0.5, at(5)), None);
+        // 400 のうち 100 が済んだ。60 秒かかったので、残りは 3 分。
+        assert_eq!(
+            p.update(1, 1.0, at(60)).unwrap(),
+            "  計算中 25%（残り 約 3 分）"
+        );
+        assert_eq!(p.update(0, 0.5, at(70)), None);
+        assert_eq!(
+            p.update(0, 0.9, at(100)).unwrap(),
+            "  計算中 92%（残り 1 分以内）"
+        );
+        assert_eq!(p.update(0, 1.0, at(200)), None);
     }
 
     #[test]

@@ -69,10 +69,10 @@ CPU だけで動きます。Rust で書いています。
   |---|---|
   | Raspberry Pi 5、Debian 13 系（glibc 2.41） | マイクからの聞き取りまで動作 |
   | Debian 12 / Raspberry Pi OS bookworm（glibc 2.36） | 部品を並べた環境で、録音からの聞き取りが動作。**実機は未確認** |
-  | x86_64（Ubuntu 24.04、glibc 2.39） | 組み立て、テスト、録音からの検出。**マイクからの聞き取りは未確認** |
+  | x86_64（Ubuntu 24.04、glibc 2.39） | 組み立て、テスト、録音からの検出。**実機のマイクからの聞き取りは未確認**（PipeWire の仮想マイクから取り込めることは確認） |
 
   ファイルが求める版から見ると、glibc 2.28 以上で動く見込みです
-- マイク（ALSA で見えるもの）
+- マイク（ALSA で見えるもの）。スマホをマイクにするなど PipeWire を通す音は、`setup` で「PipeWire Sound Server」を選ぶと、既定の入力から取ります（`pipewire-alsa` が要ります）
 - 組み立てるとき: Rust 1.92 以上、C のリンカ（gcc など）、pkg-config、ALSA の開発用ファイル
 - 入れるときに、GitHub と crates.io につながること。使い始めたあとは、ネットワークは要りません
 

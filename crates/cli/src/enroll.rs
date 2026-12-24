@@ -7,8 +7,8 @@
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
-use std::time::SystemTime;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use umayado_audio::capture;
@@ -195,6 +195,49 @@ fn name_end(cfg: &Config, plain: &[(Vec<f32>, String)], hp: &[f32], from: usize)
     Ok((best.1 + tail).min(hp.len()))
 }
 
+/// 時間で自動の録音: 話す場所へ歩く時間と、録る時間 [秒]。
+const TIMER_WAIT_S: u64 = 10;
+const TIMER_RECORD_S: u64 = 8;
+
+/// 画面から離れて録るときのために、時間で始めて時間で止める。キーの音も足音も入らない。
+/// `begin` は直前 1 秒の音も拾うので、着いてから 1 秒は静かに待ってもらう。中断なら false。
+fn timed(ear: &Ear, rx: &Receiver<String>) -> Result<bool> {
+    println!(
+        "  Enter のあと {TIMER_WAIT_S} 秒で録り始め、{TIMER_RECORD_S} 秒で止めます。画面は見なくて大丈夫です。"
+    );
+    println!(
+        "  Enter を押したら話す場所へ行き、ゆっくり {} まで数えてから 1 回言ってください。言ったあとも、{TIMER_RECORD_S} 秒ほど動かずに待ちます。",
+        TIMER_WAIT_S + 2
+    );
+    if prompt(rx, "  Enter で開始 ")? == "q" {
+        return Ok(false);
+    }
+    println!("  {TIMER_WAIT_S} 秒待っています（q で中断）");
+    if !pause(ear, rx, TIMER_WAIT_S)? {
+        return Ok(false);
+    }
+    ear.begin();
+    println!("  ● 録音中…（{TIMER_RECORD_S} 秒で自動で止まる）");
+    pause(ear, rx, TIMER_RECORD_S)
+}
+
+/// 決めた秒数だけ待つ。q なら false。WAV から取るとき（試験用）は待たない。
+fn pause(ear: &Ear, rx: &Receiver<String>, seconds: u64) -> Result<bool> {
+    if matches!(ear, Ear::Wav(_)) {
+        return Ok(true);
+    }
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(a) if a.trim().eq_ignore_ascii_case("q") => return Ok(false),
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => break,
+            Err(RecvTimeoutError::Disconnected) => bail!("入力が閉じた"),
+        }
+    }
+    Ok(true)
+}
+
 /// テイクの取り口。WAV は試験用で、マイクと同じ手順を通す。
 pub enum Ear {
     Mic(Box<Recorder>),
@@ -250,6 +293,9 @@ pub fn record_takes(
     keep: Option<&Path>,
 ) -> Result<Vec<Vec<f32>>> {
     println!("操作: Enter=録音開始 / 録音中 Enter=停止 / 停止後 Enter=次へ・r=録り直し / q=中断");
+    println!(
+        "      t=時間で自動の録音（マイクと画面が離れていて、操作の音や足音が入るときに使う）"
+    );
     let stopped = if keep.is_some() {
         "中断した（録れた分は残してある）"
     } else {
@@ -272,11 +318,18 @@ pub fn record_takes(
                 i + 1,
                 STYLES.len()
             );
-            if prompt(rx, "  Enter で録音開始 ")? == "q" {
-                bail!("{stopped}");
+            match prompt(rx, "  Enter で録音開始 / t=時間で自動 ")?.as_str() {
+                "q" => bail!("{stopped}"),
+                "t" | "ｔ" => {
+                    if !timed(ear, rx)? {
+                        bail!("{stopped}");
+                    }
+                }
+                _ => {
+                    ear.begin();
+                    prompt(rx, "  ● 録音中… 言い終わったら Enter ")?;
+                }
             }
-            ear.begin();
-            prompt(rx, "  ● 録音中… 言い終わったら Enter ")?;
             let (x, raw_peak) = ear.end(rate)?;
             let lv = analyze(&x, raw_peak, rate, &cfg.highpass)?;
             let hp = wakeio::highpassed(cfg, &x)?;
