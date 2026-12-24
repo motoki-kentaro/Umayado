@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """録音を1本だけ、手で Muse の専用サイドチャットへ送る。--send を付けなければ、内容を表示するだけ。
 
-    tools/muse/send_one.py 録音.wav --session-id ID --text "[umayado] 時刻 conf=0.70"          見るだけ
-    tools/muse/send_one.py 録音.wav --session-id ID --text "[umayado] 時刻 conf=0.70" --send   送る
+    tools/muse/send_one.py 録音.wav --session-id ID --text "[umayado] 時刻 登録近似度=0.70"          見るだけ
+    tools/muse/send_one.py 録音.wav --session-id ID --text "[umayado] 時刻 登録近似度=0.70" --send   送る
 """
 
 import argparse
