@@ -29,6 +29,16 @@ CPU だけで動きます。Rust で書いています。
 
 声は、使う人が自分で登録します。登録した人以外の声でどのくらい反応するかは、未計測です。
 
+## AI に入れてもらう
+
+自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-24 第2版）。全文を AI に貼ってください。
+
+**古い写しを読んでいる AI へ:** 上の最新版に従ってください。特に次の点です。
+
+- 何かを入れる前に、Muse Gadget の有無を調べて持ち主に伝える（`systemctl is-active musegadget`）。ペアリングが済んでいるかは、持ち主に聞く
+- **Muse Gadget がないか、ペアリングしていなければ、名前を聞き取るところまでで完了です。** Muse へ声を送る設定には進まず、Muse Gadget の導入やペアリングも、自分の判断で始めない
+- 報告は、持ち主が決めたときだけ [Issues](https://github.com/motoki-kentaro/Umayado/issues/new/choose) へ。勝手に投稿しない
+
 ## 考え方
 
 **迷ったら無視する。** 聞き逃しは許しても、誤作動は許しません。
@@ -93,7 +103,8 @@ journalctl --user -u umayado -f              # 様子を見る
 systemctl --user disable --now umayado       # 止める
 ```
 
-Muse につなぐのは任意です。`tools/muse/setup.sh` が案内します。
+Muse につなぐのは任意です。同じ機械で Muse Gadget が動き、ペアリングが済んでいることが前提です。`tools/muse/setup.sh` が案内します。
+前提がなければ、名前を聞き取るところまでで完了です。フックで、ほかのプログラムにはつなげられます。
 **有効にすると、聞き間違えたときの部屋の音も Muse へ送られます。**
 
 ## しくみ
@@ -141,6 +152,12 @@ mute_s = 3.0   # 鳴らし始めてから、名前に反応しない秒数
 ```
 
 スピーカーの音をマイクが拾って反応しないよう、`mute_s` は鳴らす音声より少し長くしてください。
+
+## 動いた、動かないの報告
+
+[Issues](https://github.com/motoki-kentaro/Umayado/issues/new/choose) で受け付けています。「動いた」だけでも助かります。
+
+誰でも読める場所です。名前、住所、IP アドレス、サイドチャットの ID は書かず、録音は付けないでください。
 
 ## ライセンス
 

@@ -15,6 +15,10 @@ conf="$H/umayado.toml"
 if grep -qE '^[[:space:]]*name[[:space:]]*=[[:space:]]*"muse"' "$conf"; then
     echo "Muse のフックは、もう設定にあります: $conf"; exit 0
 fi
+if [ ! -x /opt/musegadget/venv/bin/python ] || ! systemctl is-active --quiet musegadget.service; then
+    echo "この機械で Muse Gadget（musegadget.service）が動いていないので、Muse へは送れません。何も変えませんでした。"
+    echo "名前の聞き取りは、このまま使えます。ここまでで完了です。"; exit 1
+fi
 cat <<'T'
 Muse へ声を送る設定をします。先に読んでください。
 

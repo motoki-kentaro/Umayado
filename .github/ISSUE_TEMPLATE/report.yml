@@ -1,0 +1,50 @@
+name: 動いた・動かないの報告
+description: 「動いた」だけでも助かります
+title: "[報告] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **ここは誰でも読めます。** 名前、住所、IP アドレス、サイドチャットの ID は書かず、録音は付けないでください。
+  - type: dropdown
+    id: result
+    attributes:
+      label: 結果
+      options:
+        - 名前の聞き取りまで動いた
+        - Muse に声を届けるところまで動いた
+        - 途中で止まった
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: 機種と OS
+      placeholder: Raspberry Pi 5、Raspberry Pi OS bookworm
+    validations:
+      required: true
+  - type: input
+    id: mic
+    attributes:
+      label: マイク
+      placeholder: USB マイク（型番が分かれば）
+  - type: input
+    id: call
+    attributes:
+      label: 呼びかけの形
+      description: 名前そのものは書かなくてかまいません
+      placeholder: おーい＋4拍
+  - type: input
+    id: hits
+    attributes:
+      label: 反応した回数
+      placeholder: 3回中3回
+  - type: input
+    id: false_triggers
+    attributes:
+      label: 誤って反応した回数と、観察した時間
+      placeholder: テレビをつけて2時間で1回
+  - type: textarea
+    id: trouble
+    attributes:
+      label: 困ったこと、エラーの全文

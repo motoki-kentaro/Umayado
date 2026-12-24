@@ -31,6 +31,11 @@ It does not transcribe or interpret speech. That is up to the program you pass i
 You register your own voice. How often it reacts to people who are not registered has not been measured.
 The setup prompts and command output are in Japanese.
 
+## Installing with an AI assistant
+
+[docs/install-prompt.md](docs/install-prompt.md) (in Japanese) is a prompt you can give to your own AI, such as Muse. It is the latest version; older copies should defer to it.
+Sending your voice to Muse requires a paired Muse Gadget on the same machine. **Without one, the installation is complete once your name is detected.**
+
 ## Principle
 
 **When in doubt, ignore.** Missing a call is acceptable. Acting by mistake is not.
@@ -143,6 +148,10 @@ mute_s = 3.0   # seconds to ignore the name after playback starts
 ```
 
 Make `mute_s` slightly longer than the sound, so that Umayado does not react to its own speaker.
+
+## Reports
+
+Please tell us whether it worked in [Issues](https://github.com/motoki-kentaro/Umayado/issues/new/choose). Issues are public: leave out names, addresses, IP addresses and side chat IDs, and do not attach recordings.
 
 ## License
 
