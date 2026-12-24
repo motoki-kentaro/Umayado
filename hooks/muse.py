@@ -37,7 +37,7 @@ if not re.fullmatch(r"[0-9A-Za-z]+(-[0-9A-Za-z]+)+", a.session_id):
 
 e = json.load(sys.stdin)
 header = f"[umayado] {e['ts']} conf={e['conf']:.2f}"
-if e["event"] == "utterance" and not a.text:
+if e["event"] != "transcript" and not a.text and e.get("path"):  # utterance か、name_check.py を通った後
     with open(e["path"], "rb") as f:
         wav = f.read(2 * 1024 * 1024 + 1)
     if len(wav) > 2 * 1024 * 1024:
@@ -45,7 +45,7 @@ if e["event"] == "utterance" and not a.text:
     # message を最上位に置かない。音声に対応していない送信口は断るので、1行だけが誤って送られることがない。
     voice = {"mime_type": "audio/wav", "data_base64": base64.b64encode(wav).decode(), "message": header}
     path, req = a.voice_socket, {"session_id": a.session_id, "voice": voice}
-elif e["event"] == "transcript" and a.text:
+elif e["event"] != "utterance" and a.text and e.get("text"):  # transcript か、name_check.py を通った後
     text = " ".join(e["text"].split())
     if a.kana:
         from kana import to_kana

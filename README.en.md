@@ -103,7 +103,8 @@ systemctl --user disable --now umayado       # stop
 ```
 
 Connecting to Muse is optional. `tools/muse/setup.sh` guides you through it.
-You can also choose to send only text transcribed on the device instead of your voice (experimental).
+You can also choose to send only text transcribed on the device instead of your voice (experimental). The text is sent only if it also starts with something that sounds like the registered name.
+On existing recordings of one speaker, this check wrongly stopped 0 of 46 real calls with a four-mora name and 2 of 27 with "Ōi Muse". It has not been checked on another day or with other speakers.
 **Once enabled, sounds from your room are also sent to Muse whenever Umayado mishears.**
 
 ## How it works
