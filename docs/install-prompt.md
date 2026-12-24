@@ -1,5 +1,5 @@
 【自分のAIを、好きな名前で呼べるようにするプロンプト】
-版: 2026-12-24 第2版
+版: 2026-12-24 第3版
 「おーい○○、電気つけて」と声で呼べるようにします。
 使うのは Umayado（厩戸）という無料のソフトです（試作版、MITライセンス）。
 Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
@@ -10,7 +10,7 @@ Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
 
 # 依頼: Umayado（厩戸）を私の Linux 機に入れて、あなたを名前で呼べるようにして
 
-この文書の版: 2026-12-24 第2版。最新版は配布元の docs/install-prompt.md にあります。
+この文書の版: 2026-12-24 第3版。最新版は配布元の docs/install-prompt.md にあります。
 
 あなたは私のAIアシスタントです。私の Raspberry Pi か Linux PC に、名前を聞き取るソフト「Umayado」を入れる手伝いをしてください。
 
@@ -43,6 +43,7 @@ Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
 ```sh
 uname -sm; getconf LONG_BIT; getconf GNU_LIBC_VERSION
 arecord -l
+arecord -L | grep -xE 'pipewire|pulse'; wpctl status
 systemctl list-units --type=service --state=running | grep -iE 'wake|voice|muse'
 systemctl is-active musegadget; ls -d /opt/musegadget
 command -v git curl gcc pkg-config cargo rustc tmux; rustc --version
@@ -51,7 +52,9 @@ free -h; df -h ~
 
 - 必要: 64ビットの Linux（aarch64 か x86_64）、glibc 2.28 以上の見込み、マイク
 - 組み立てに必要: Rust 1.92 以上、gcc、pkg-config、ALSA の開発用ファイル
-- `arecord -l` にマイクがなければ、そこで止めて私に伝える
+- マイクは、次のどちらかがあればよい。どちらもなければ、そこで止めて私に伝える
+  - `arecord -l` に出る、直接つながったマイク
+  - スマホをマイクにしているときなど、PipeWire か PulseAudio を通すマイク。`arecord -L` に `pipewire` か `pulse` があり、そのマイクが「既定の入力」になっていること（PipeWire なら `wpctl status` の Sources で `*` が付いたもの）。違っていたら、勝手に変えず、私に聞く
 - `musegadget` が `active` でないか、`/opt/musegadget` がなければ、手順5はできない。手順4で終わりになると私に伝え、それでも入れるかを聞く
 - ほかの音声認識がマイクを使っていたら、勝手に止めず、私に聞く
 - 作者が実機のマイクで確かめたのは Raspberry Pi 5（Debian 13 系）だけ。それ以外なら「試用になる」と伝える
@@ -78,8 +81,10 @@ install.sh は、計算の部品（ONNX Runtime）と音のモデルを取る前
 マイク、名前、声の登録（5回）、部屋の音（約30分）、試し、常駐の順に進みます。途中で止めても、同じコマンドで続きから始まります。
 
 - 名前は、あなたの呼び名の前に「おーい」を付けた形を勧める。短い名前だけだと、似た言葉に反応しやすい
+- PipeWire か PulseAudio を通すマイクなら、マイク選びで「PipeWire Sound Server」などの、音の仕組みの名前が付いた入口を選ぶ
 - 声の登録中はテレビを消してもらう。1本ずつ「どんな言い方で言うか」を伝える
-- 部屋の音を聞く間は、普段どおり過ごしてもらう（テレビはつけてよい）。その間は名前を呼ばないように伝える
+- 録音の開始と停止の操作音や、歩く音が入ってしまうときは、録音の前に `t` を入れると、10秒後に始まり8秒で自動で止まる
+- 部屋の音を聞く間は、普段どおり過ごしてもらう（テレビはつけてよい）。その間は名前を呼ばないように伝える。そのあとの計算は、低消費電力の機械では10分以上かかることがある。「計算中」の表示が進んでいれば、止めずに待つ
 - うまく反応しないとき: `~/.local/bin/umayado setup --redo enroll` で声を録り直す
 
 ### 質問に答える方法
