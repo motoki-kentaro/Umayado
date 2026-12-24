@@ -1,5 +1,6 @@
 ![Umayado: 音の波が耳に入り、デジタルのデータになる図](docs/assets/hero.webp)
 
+[![CI](https://github.com/motoki-kentaro/Umayado/actions/workflows/ci.yml/badge.svg)](https://github.com/motoki-kentaro/Umayado/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?logo=rust)](Cargo.toml)
 ![Linux](https://img.shields.io/badge/Linux-aarch64%20%7C%20x86__64-333333?logo=linux&logoColor=white)
@@ -58,7 +59,7 @@ CPU だけで動きます。Rust で書いています。
   |---|---|
   | Raspberry Pi 5、Debian 13 系（glibc 2.41） | マイクからの聞き取りまで動作 |
   | Debian 12 / Raspberry Pi OS bookworm（glibc 2.36） | 部品を並べた環境で、録音からの聞き取りが動作。**実機は未確認** |
-  | x86_64 | **聞き取りは未確認** |
+  | x86_64（Ubuntu 24.04、glibc 2.39） | 組み立て、テスト、録音からの検出。**マイクからの聞き取りは未確認** |
 
   ファイルが求める版から見ると、glibc 2.28 以上で動く見込みです
 - マイク（ALSA で見えるもの）

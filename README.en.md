@@ -1,5 +1,6 @@
 ![Umayado: sound waves flow into an ear and come out as digital data](docs/assets/hero.webp)
 
+[![CI](https://github.com/motoki-kentaro/Umayado/actions/workflows/ci.yml/badge.svg)](https://github.com/motoki-kentaro/Umayado/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?logo=rust)](Cargo.toml)
 ![Linux](https://img.shields.io/badge/Linux-aarch64%20%7C%20x86__64-333333?logo=linux&logoColor=white)
@@ -60,7 +61,7 @@ The settings were also tuned on these recordings, so results for other voices, o
   |---|---|
   | Raspberry Pi 5, Debian 13 based (glibc 2.41) | Works, including listening through a microphone |
   | Debian 12 / Raspberry Pi OS bookworm (glibc 2.36) | Detection from recordings works in an environment assembled from its packages. **Not checked on a real machine** |
-  | x86_64 | **Detection not checked** |
+  | x86_64 (Ubuntu 24.04, glibc 2.39) | Build, tests, and detection from a recording. **Not checked with a live microphone** |
 
   Judging from the versions the files ask for, glibc 2.28 or later should work
 - A microphone visible to ALSA
