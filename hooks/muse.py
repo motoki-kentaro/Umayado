@@ -36,7 +36,8 @@ if not re.fullmatch(r"[0-9A-Za-z]+(-[0-9A-Za-z]+)+", a.session_id):
     sys.exit("サイドチャットの ID の形が違う")
 
 e = json.load(sys.stdin)
-header = f"[umayado] {e['ts']} conf={e['conf']:.2f}"
+# 登録近似度は、呼びかけが登録した声にどれだけ近いか。書き起こし確信度は、文字のほうの自信。どちらも確率ではない。
+header = f"[umayado] {e['ts']} 登録近似度={e['conf']:.2f}"
 if e["event"] != "transcript" and not a.text and e.get("path"):  # utterance か、name_check.py を通った後
     with open(e["path"], "rb") as f:
         wav = f.read(2 * 1024 * 1024 + 1)
@@ -53,6 +54,9 @@ elif e["event"] != "utterance" and a.text and e.get("text"):  # transcript か�
         text = to_kana(text)
     if not text or len(text) > 500:
         sys.exit("送る文字がないか、長すぎる")
+    sure = (e.get("data") or {}).get("confidence")  # 自前の書き起こしフックなど、出さないものもある
+    if isinstance(sure, (int, float)):
+        header += f" 書き起こし確信度={sure:.2f}"
     path, req = a.text_socket, {"session_id": a.session_id, "message": f"{header} 声の聞き取り（誤字あり）: {text}"}
     if a.dry_run:
         print(req["message"])

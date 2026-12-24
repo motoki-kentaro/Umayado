@@ -70,4 +70,5 @@ if __name__ == "__main__":
     if size == 0 or n > a.max * size:
         print(f"呼び名に似ていないので、止めた（違い {n}/{size}）", file=sys.stderr)
         sys.exit()  # 標準出力に何も出さなければ、次へ流れない
-    print(json.dumps({"text": e["text"], "difference": n}))
+    # data は出した JSON に入れ替わるので、書き起こしの確信度などを引き継ぐ
+    print(json.dumps({**(e.get("data") or {}), "text": e["text"], "difference": n}))

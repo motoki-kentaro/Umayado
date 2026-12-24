@@ -16,7 +16,7 @@ SDK の側が変わって差し替えられなくなったら、受け口なし�
 ## 手順
 1. `sudo tools/muse/switch.sh on` … musegadget を1回再起動します。60秒以内に確かめられなければ、自動で戻します
 2. `tools/muse/switch.sh status` … 状態を見ます（sudo 不要）
-3. `tools/muse/send_one.py 録音.wav --session-id ID --text "[umayado] 時刻 conf=…"` … 見るだけです。`--send` を付けたときだけ送ります
+3. `tools/muse/send_one.py 録音.wav --session-id ID --text "[umayado] 時刻 登録近似度=…"` … 見るだけです。`--send` を付けたときだけ送ります
 4. 戻す: `sudo tools/muse/switch.sh off`
 
 ## 耳からの自動送信（初めは無効）
