@@ -1,6 +1,7 @@
 //! Umayado のコア。音声デバイス・ネットワーク・時計に依存しない純粋なライブラリ。
 
 pub mod config;
+pub mod dictate;
 pub mod dtw;
 pub mod embed;
 pub mod frontend;
@@ -12,6 +13,7 @@ pub mod utterance;
 pub mod wake;
 
 pub use config::Config;
+pub use dictate::{DictationConfig, Dictator};
 pub use frontend::FrontEnd;
 pub use highpass::{HighPass, HighPassConfig};
 pub use history::History;

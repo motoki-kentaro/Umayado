@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::dictate::DictationConfig;
 use crate::highpass::HighPassConfig;
 use crate::mel::LogMelConfig;
 use crate::utterance::UtteranceConfig;
@@ -20,6 +21,8 @@ pub struct Config {
     pub watch: WatchConfig,
     pub utterance: UtteranceConfig,
     pub hear: HearConfig,
+    /// 書き起こし（初めは無効）。
+    pub dictation: DictationConfig,
     /// フック（`[[hook]]`）。
     pub hook: Vec<HookConfig>,
 }

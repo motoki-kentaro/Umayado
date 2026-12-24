@@ -26,7 +26,7 @@ run = ["/home/you/bin/my-hook"]
 | `speech_start` | 名前のあと、続きを話し始めた（マイクのときだけ） |
 | `name_only` | 名前だけで、続きがなかった |
 | `utterance` | 続きの一言を切り出した |
-| `transcript` | 書き起こしのフックが文字を出した |
+| `transcript` | 書き起こしのフックか、本体の書き起こし（[dictation.md](dictation.md)、試作）が文字を出した |
 | `started` | フックが動き出した |
 | `delivered` | フックがうまく終わった |
 | `failed` | フックが失敗した（打ち切りを含む） |
@@ -147,7 +147,7 @@ print(json.dumps({"text": text}, ensure_ascii=False))
 
 - `text` が空か、何も出さなければ、`transcript` は流れません（聞き取れなかったときは、何もしない）
 - つなげられるのは4段までです
-- 書き起こしそのものは、厩戸には入っていません
+- 本体の書き起こし（[dictation.md](dictation.md)、試作）を使うなら、`stt` のフックは要りません。`transcript` を受け取るフックだけを書きます
 
 ## 同梱のフック: Muse
 

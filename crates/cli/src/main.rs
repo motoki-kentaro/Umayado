@@ -13,6 +13,7 @@ use umayado_core::{Config, FrontEnd, HighPass, spsc};
 mod calibrate;
 mod collect;
 mod detect;
+mod dictation;
 mod enroll;
 mod hear;
 mod hooks;
@@ -180,6 +181,12 @@ enum Cmd {
         #[arg(long, requires = "from_wav")]
         wav_hooks: bool,
     },
+    /// WAV を書き起こして表示する（書き起こしのモデルを入れてから。どこへも送らない）
+    Transcribe {
+        /// 入力 WAV（複数可）
+        #[arg(required = true)]
+        wavs: Vec<PathBuf>,
+    },
     /// WAV に特徴量と同じハイパスを掛け、16kHz モノラル 16bit の WAV に書く（評価実験用）。
     /// ファイル全体を連続した音として掛ける
     Highpass {
@@ -265,6 +272,7 @@ fn main() -> Result<()> {
                 },
             )
         }
+        Cmd::Transcribe { wavs } => dictation::run(&cfg, &wavs),
         Cmd::Highpass { wavs, out_dir } => highpass(&cfg, &wavs, &out_dir),
         Cmd::Enroll {
             device,

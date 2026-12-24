@@ -14,7 +14,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -45,6 +45,9 @@ const BUILTIN: [&str; 12] = [
     "transcript",
 ];
 
+/// 本体の中の書き起こしの名前。
+pub const DICTATION: &str = "dictation";
+
 /// emit でつなげる段数の上限。
 const MAX_DEPTH: u8 = 4;
 /// フックの標準出力の上限 [バイト]。
@@ -68,8 +71,12 @@ enum Until {
     Forever,
 }
 
+/// この本体の中で動く仕事（書き起こし）。できごとの中身を受け取り、JSON の文字を返す。
+pub type Worker = Arc<dyn Fn(&Value) -> Result<String> + Send + Sync>;
+
 struct Def {
     cfg: HookConfig,
+    worker: Option<Worker>,
     switch: Option<PathBuf>,
     seen: Option<Until>,
     /// 直近 1 時間に動かした時刻（失敗を含む）。
@@ -135,7 +142,7 @@ fn check(cfgs: &[HookConfig]) -> Result<()> {
             }
         }
         for f in &c.from {
-            if !cfgs.iter().any(|d| d.name == *f) {
+            if f != DICTATION && !cfgs.iter().any(|d| d.name == *f) {
                 bail!("フック「{n}」の from に、ないフックの名前がある: {f}");
             }
         }
@@ -190,6 +197,7 @@ impl Hooks {
             };
             defs.push(Def {
                 cfg: c.clone(),
+                worker: None,
                 switch,
                 seen: None,
                 starts: VecDeque::new(),
@@ -220,6 +228,29 @@ impl Hooks {
             rx,
             muted_until: None,
         })
+    }
+
+    /// 本体の中の書き起こしを、「dictation」という名前のフックとして足す。
+    /// 遅くても失敗しても聞き取りは止めない。結果は transcript として流れる。
+    pub fn add_dictation(&mut self, worker: Worker) -> Result<()> {
+        if self.defs.iter().any(|d| d.cfg.name == DICTATION) {
+            bail!("書き起こしを使うときは、フックの名前に {DICTATION} を使えない");
+        }
+        self.defs.push(Def {
+            cfg: HookConfig {
+                name: DICTATION.into(),
+                on: vec!["utterance".into()],
+                emit: "transcript".into(),
+                ..Default::default()
+            },
+            worker: Some(worker),
+            switch: None,
+            seen: None,
+            starts: VecDeque::new(),
+            running: false,
+            pending: VecDeque::new(),
+        });
+        Ok(())
     }
 
     /// 起動時に見せる、フックの一覧。
@@ -384,6 +415,7 @@ impl Hooks {
         d.running = true;
         let c = d.cfg.clone();
         let switch = d.switch.clone();
+        let worker = d.worker.clone();
         if c.mute_s > 0.0 {
             self.muted_until = Some(Instant::now() + Duration::from_secs_f32(c.mute_s));
         }
@@ -396,6 +428,8 @@ impl Hooks {
             let on = switch.is_none_or(|p| enabled_until(&p, SystemTime::now()).is_some());
             let result = if !on {
                 Err(anyhow::anyhow!("動かす直前に無効になった"))
+            } else if let Some(w) = worker {
+                w(&Value::Object(event.body.clone()))
             } else if c.run.is_empty() {
                 post(&c, &event)
             } else {
@@ -756,6 +790,37 @@ mod tests {
         assert_eq!((&v["callID"], &v["clip"]), (&json!("c1"), &json!("a.wav")));
         assert_eq!(v["version"], VERSION);
         assert_eq!(v["eventID"].as_str().unwrap().as_bytes()[14], b'7');
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// 本体の中の書き起こし: 空の文字と失敗は流れず、文字があるときだけ transcript になる。
+    #[test]
+    fn dictation_feeds_transcript() {
+        let d = dir("dictation");
+        let out = d.join("got").display().to_string();
+        let mut sink = sh("sink", &["transcript"], &format!("cat >> {out}"));
+        sink.from = vec![DICTATION.into()];
+        let mut h = hooks(&[sink], &d);
+        h.add_dictation(Arc::new(|e: &Value| match e["path"].as_str() {
+            Some("ok") => Ok(json!({"text": "照明つけて", "confidence": 0.9}).to_string()),
+            Some("quiet") => Ok(json!({"text": "", "confidence": 0.1}).to_string()),
+            _ => bail!("読めない"),
+        }))
+        .unwrap();
+        for p in ["quiet", "bad", "ok"] {
+            h.fire("utterance", SystemTime::now(), json!({"path": p}));
+            h.finish(LONG);
+        }
+        let got = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(got.lines().count(), 1, "{got}");
+        let v: Value = serde_json::from_str(&got).unwrap();
+        assert_eq!(v["text"], "照明つけて");
+        assert_eq!(v["data"]["confidence"], 0.9);
+        assert_eq!(count(&rows(&d), DICTATION, "failed"), 1);
+        // 同じ名前のフックがあれば、断る。
+        let same = sh(DICTATION, &["wake"], "true");
+        let w: Worker = Arc::new(|_: &Value| Ok(String::new()));
+        assert!(hooks(&[same], &d).add_dictation(w).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

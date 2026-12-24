@@ -22,7 +22,7 @@ pub struct EmbedError(pub String);
 
 impl std::fmt::Display for EmbedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "埋め込みモデル: {}", self.0)
+        write!(f, "推論: {}", self.0)
     }
 }
 
@@ -52,22 +52,27 @@ pub fn load_runtime(path: &Path) -> Result<(), EmbedError> {
 /// 推論の環境は 1 プロセスに 1 つしか作れず、手放すと作り直せないので、最後まで持っておく。
 static ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
 
+/// 推論の準備をする。
+pub(crate) fn session(model: &[u8], intra_threads: usize) -> Result<Session, EmbedError> {
+    let mut env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    if env.is_none() {
+        *env = Some(ort::init().build().map_err(err)?);
+    }
+    Session::builder(env.as_ref().expect("直前に作った"))
+        .map_err(err)?
+        .with_intra_threads(intra_threads)
+        .map_err(err)?
+        .with_inter_threads(1)
+        .map_err(err)?
+        .commit_from_memory(model)
+        .map_err(err)
+}
+
 impl Embedder {
     /// 先に `load_runtime` を呼んでおく。
     /// `intra_threads`: 推論に使うスレッド数（local-wake と同じ 1 を既定にする）。
     pub fn new(model: &[u8], intra_threads: usize) -> Result<Self, EmbedError> {
-        let mut env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        if env.is_none() {
-            *env = Some(ort::init().build().map_err(err)?);
-        }
-        let session = Session::builder(env.as_ref().expect("直前に作った"))
-            .map_err(err)?
-            .with_intra_threads(intra_threads)
-            .map_err(err)?
-            .with_inter_threads(1)
-            .map_err(err)?
-            .commit_from_memory(model)
-            .map_err(err)?;
+        let session = session(model, intra_threads)?;
         if session.inputs().len() != 1 || session.outputs().is_empty() {
             return Err(EmbedError("入出力の数が想定と違う".into()));
         }

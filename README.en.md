@@ -26,7 +26,9 @@ The aim is to pick out only the words meant for it from all the voices and sound
 
 **Work in progress.** Today it can hear a registered call plus name (for example "Ōi Muse"; *ōi* is Japanese for "hey"),
 cut out and save what you say next, and pass it to any program through hooks.
-It does not transcribe or interpret speech. That is up to the program you pass it to.
+It does not interpret speech. That is up to the program you pass it to.
+Turning the phrase into text on the device is **experimental**, off by default, and installed only if you ask for it ([docs/dictation.md](docs/dictation.md), in Japanese).
+In a test with the TV on, 16 of 23 phrases came out fully correct. One of the 23 may have been misread by the speaker (16 of 22 without it). It has not been checked on another day, with other speakers or microphones, or on machines other than the Raspberry Pi 5.
 
 You register your own voice. How often it reacts to people who are not registered has not been measured.
 The setup prompts and command output are in Japanese.

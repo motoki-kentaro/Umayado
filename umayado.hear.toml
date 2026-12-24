@@ -68,10 +68,10 @@ start_timeout_s = 4.0      # 続きの声が始まるまで待つ長さ [秒]
 end_silence_s = 0.8        # これだけ静かなら言い終わり [秒]
 tail_s = 0.3               # 言い終わりの後ろに付ける音 [秒]
 lead_s = 0.5               # 名前の前に付ける音 [秒]
-voice_over_floor_db = 10.0 # 声とみなす、背景との差 [dB]
+voice_over_floor_db = 8.0  # 声とみなす、背景との差 [dB]
 voice_below_name_db = 20.0 # 声とみなす、名前を呼んだ声との差の上限 [dB]
 gap_s = 0.2                # 名前と続きのあいだの切れ目とみなす静けさ [秒]
-min_joined_s = 0.45        # 切れ目なしに続くとき、続きの声とみなす長さ [秒]
+min_joined_s = 0.35        # 切れ目なしに続くとき、続きの声とみなす長さ [秒]
 dip_db = 10.0              # 声がこれだけ下がって戻ったら谷とみなす。のばした「まー」と言葉を分ける [dB]
 long_joined_s = 1.0        # 谷がなくても、これだけ続けば続きの声とみなす [秒]
 min_run_s = 0.05           # これより短い音では、言い終わりを延ばさない [秒]
@@ -83,6 +83,16 @@ name = "default"           # 登録の名前。hear で --name を省いたと�
 out_dir = "data/heard"
 keep_days = 7.0
 max_bytes = 1073741824
+
+[dictation]
+# 書き起こし（試作、初めは無効）。名前のあとの一言を文字にして、transcript としてフックに渡す。docs/dictation.md
+enabled = false
+model_dir = "models/kanaria"  # tools/dictation/setup.sh が、同意を得てから取る（約 290MB）
+threads = 2
+words = []                    # 聞き取りやすくする言葉（例 ["照明", "消して"]）
+boost = 0.7                   # 後押しの強さ（1文字あたり、0〜5）
+beam = 4                      # 同時に残す候補の数
+min_confidence = 0.3          # 確信度がこれより低ければ捨てる（0〜1）
 
 # フック: できごとが起きたときに、プログラムを起動するか、HTTP で JSON を送る。
 # 書かなければ、何も起動せず、どこへも送らない。書き方と例は docs/hooks.md。

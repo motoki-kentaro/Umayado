@@ -29,7 +29,7 @@ use umayado_core::{Config, HighPass, History, NameDetector, UtteranceCutter, sps
 
 use crate::collect::names_card_by_number;
 use crate::hooks::Hooks;
-use crate::{listen, localtime, wakeio};
+use crate::{dictation, listen, localtime, wakeio};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -409,7 +409,11 @@ pub fn run(cfg: &Config, a: Args) -> Result<()> {
         bail!("~/wake には書かない: {}", canon.display());
     }
     let (mut hearing, en) = Hearing::new(cfg, a.enroll)?;
-    let hooks = Hooks::new(&cfg.hook, &out_dir)?;
+    let mut hooks = Hooks::new(&cfg.hook, &out_dir)?;
+    if cfg.dictation.enabled {
+        println!("書き起こしのモデルを読んでいます…");
+        hooks.add_dictation(dictation::worker(cfg)?)?;
+    }
     println!(
         "名前「{}」（登録 {} 本）、しきい値 {:.4}、保存先 {}",
         en.phrase,

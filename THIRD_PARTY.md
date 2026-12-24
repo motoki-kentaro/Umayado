@@ -9,6 +9,9 @@
 | Google [speech_embedding](https://www.kaggle.com/models/google/speech-embedding) | 声を数値に変えるモデル。`install.sh` が、同意を得てから取る | Apache License 2.0 |
 | [local-wake](https://github.com/st-matskevich/local-wake) 0.1.2 | 上のモデルを ONNX に変えたファイルの配布元。もとと同じ重みかは照合していない | MIT |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.28.3 | 計算の部品。`install.sh` が、同意を得てから Microsoft 公式の配布物を取る（ライセンスの本文と ThirdPartyNotices も一緒に置く） | MIT |
+| [Kanaria](https://huggingface.co/Parakeet-Inc/kanaria) v1.0（Parakeet Inc.） | 書き起こしのモデル（任意、試作）。`tools/dictation/setup.sh` が、同意を得てから取る（LICENSE、NOTICE も一緒に置く） | Apache License 2.0 |
+| [ReazonSpeech k2 v2](https://huggingface.co/reazon-research/reazonspeech-k2-v2)（Reazon Human Interaction Lab） | Kanaria のもとになったモデル | Apache License 2.0 |
+| [ModernBERT-Ja-70M](https://huggingface.co/sbintuitions/modernbert-ja-70m)（Copyright (c) 2025 SB Intuitions） | Kanaria の一部の初期値になったモデル | MIT |
 | ALSA（libasound） | OS のものを使う | LGPL-2.1-or-later |
 
 組み立て済みの本体を配るときは、下の Rust の部品のライセンスの本文も、一緒に配る必要があります。
