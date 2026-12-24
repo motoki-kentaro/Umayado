@@ -144,9 +144,7 @@ mute_s = 3.0   # seconds to ignore the name after playback starts
 
 Make `mute_s` slightly longer than the sound, so that Umayado does not react to its own speaker.
 
-## Author and license
-
-Author: Kentaro Motoki
+## License
 
 [MIT License](LICENSE). Licenses of the components and the model are listed in [THIRD_PARTY.md](THIRD_PARTY.md) (in Japanese).
 
