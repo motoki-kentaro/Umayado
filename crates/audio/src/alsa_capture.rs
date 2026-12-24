@@ -151,6 +151,10 @@ fn from_i32(s: i32) -> f32 {
     s as f32 / 2_147_483_648.0
 }
 
+/// 音が 1 つも読めないまま、これだけ続けて失敗したら、マイクが外れたとみなす。
+/// PipeWire が終わると、ENODEV ではなく xrun が休みなく返り続ける。
+const MAX_FAILURES: u32 = 100;
+
 /// 止めるまで読み続ける。`samples` は 1 回に読むサンプル数（全チャンネル合計）。
 #[allow(clippy::too_many_arguments)]
 fn read_loop<T: Copy + Default>(
@@ -170,9 +174,11 @@ fn read_loop<T: Copy + Default>(
     // ループの前に確保する。
     let mut buf = vec![T::default(); samples];
     let mut tmp = [0.0f32; 512];
+    let mut failures = 0;
     while !stop.load(Ordering::Relaxed) {
         match io.readi(&mut buf) {
             Ok(frames) => {
+                failures = 0;
                 let data = &buf[..frames * ch];
                 counters.record_callback(data.len());
                 for chunk in data.chunks(tmp.len()) {
@@ -181,6 +187,7 @@ fn read_loop<T: Copy + Default>(
                     }
                     producer.push(&tmp[..chunk.len()]);
                 }
+                continue;
             }
             Err(e) if e.errno() == libc::EPIPE => {
                 // オーバーラン。時刻を記録して立て直す。
@@ -199,6 +206,11 @@ fn read_loop<T: Copy + Default>(
                 return;
             }
             Err(_) => counters.record_other(3),
+        }
+        failures += 1;
+        if failures > MAX_FAILURES {
+            counters.record_device_lost();
+            return;
         }
     }
     let _ = pcm.drop();

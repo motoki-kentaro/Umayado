@@ -30,11 +30,13 @@ pub const VERSION: u32 = 1;
 const RESULTS: [&str; 4] = ["started", "delivered", "failed", "limited"];
 
 /// 組み込みのできごと（結果のできごとを除く）。
-const BUILTIN: [&str; 12] = [
+const BUILTIN: [&str; 14] = [
     "ready",
     "stopping",
     "mic_lost",
     "mic_back",
+    "paused",
+    "resumed",
     "audio_lost",
     "heartbeat",
     "wake",
@@ -104,6 +106,10 @@ fn unix(t: SystemTime) -> f64 {
     t.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
+}
+
+fn unix_ms(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 /// 有効の印を読む。ない、期限切れ、読めない、のどれかなら None。
@@ -388,6 +394,7 @@ impl Hooks {
         ev.body.insert("version".into(), json!(VERSION));
         ev.body.insert("event".into(), json!(ev.name));
         ev.body.insert("ts".into(), json!(localtime::iso(now)));
+        ev.body.insert("unix_ms".into(), json!(unix_ms(now)));
         for i in 0..self.defs.len() {
             let c = &self.defs[i].cfg;
             let from = |h: Option<&Value>| {
@@ -789,6 +796,14 @@ mod tests {
         assert_eq!(v["data"]["score"], 0.9);
         assert_eq!((&v["callID"], &v["clip"]), (&json!("c1"), &json!("a.wav")));
         assert_eq!(v["version"], VERSION);
+        // ミリ秒の時刻は、秒までの ts と、ID に入っている時刻に合う。
+        let ms = v["unix_ms"].as_u64().unwrap();
+        assert_eq!(
+            localtime::iso(UNIX_EPOCH + Duration::from_millis(ms)),
+            v["ts"].as_str().unwrap()
+        );
+        let id = v["eventID"].as_str().unwrap().replace('-', "");
+        assert_eq!(u64::from_str_radix(&id[..12], 16).unwrap(), ms);
         assert_eq!(v["eventID"].as_str().unwrap().as_bytes()[14], b'7');
         std::fs::remove_dir_all(&d).unwrap();
     }

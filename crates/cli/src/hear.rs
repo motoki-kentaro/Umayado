@@ -10,6 +10,8 @@
 //!   heard.jsonl                1 行 1 件。続きがなくて捨てた呼びかけも記録する
 //!   near.jsonl                 惜しい音の記録
 //!   stats.jsonl                1 分ごとの取りこぼしの数（マイクのときだけ）
+//!
+//! 一時停止の印（hear.pause_switch）がある間は、マイクを離し、聞き取りも保存もしない。
 
 use std::collections::VecDeque;
 use std::io::Write;
@@ -474,11 +476,43 @@ pub fn run(cfg: &Config, a: Args) -> Result<()> {
     }
 }
 
+/// 一時停止の印の場所。使わないか、置き場所が決まらなければ None。
+fn pause_path(name: &str, runtime_dir: Option<&Path>) -> Result<Option<PathBuf>> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.contains('/') || name.starts_with('.') {
+        bail!("hear.pause_switch はファイル名だけを書く: {name}");
+    }
+    Ok(runtime_dir.map(|d| d.join(name)))
+}
+
+/// 一時停止の印があるか。中身が UNIX 時刻なら、その時刻まで。ほかの中身や空なら、消されるまで。
+/// 期限を過ぎてから置き直された（touch された）印は、期限なしとみなす。
+/// 印はあるのに読めないときは、聞かない側に倒す。
+fn is_paused(switch: &Path, now: SystemTime) -> bool {
+    let text = match std::fs::read_to_string(switch) {
+        Ok(t) => t,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    let until = text
+        .trim()
+        .parse()
+        .ok()
+        .and_then(|s| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(s)));
+    let Some(until) = until else {
+        return true;
+    };
+    now < until
+        || std::fs::metadata(switch)
+            .and_then(|m| m.modified())
+            .is_ok_and(|placed| placed > until)
+}
+
+type Mic = (capture::Capture, spsc::Consumer<f32>, Conditioner);
+
 /// マイクを開く。
-fn open(
-    cfg: &Config,
-    device: &str,
-) -> Result<(capture::Capture, spsc::Consumer<f32>, Conditioner)> {
+fn open(cfg: &Config, device: &str) -> Result<Mic> {
     let rate = cfg.features.sample_rate;
     let dev = capture::find_input_device(Some(device))?;
     let format = capture::choose_format(&dev, rate)?;
@@ -517,8 +551,25 @@ fn from_mic(
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
     }
-    let (mut cap, mut consumer, mut cond) = open(cfg, device)?;
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let switch = pause_path(&cfg.hear.pause_switch, runtime_dir.as_deref())?;
+    let pause_wanted = || {
+        switch
+            .as_deref()
+            .is_some_and(|p| is_paused(p, SystemTime::now()))
+    };
+    // 止めてある間に始まったら、マイクを開かずに待つ。
+    let mut mic = if pause_wanted() {
+        None
+    } else {
+        Some(open(cfg, device)?)
+    };
     println!("聞き取り中（止めるときは Ctrl-C）");
+    match &switch {
+        Some(p) => println!("  {} がある間は、一時停止する", p.display()),
+        None if cfg.hear.pause_switch.is_empty() => {}
+        None => println!("  XDG_RUNTIME_DIR がないので、一時停止の印は使えない"),
+    }
     let started = Instant::now();
     let over = || {
         STOP.load(Ordering::SeqCst) || limit_s.is_some_and(|s| started.elapsed().as_secs_f64() >= s)
@@ -530,16 +581,19 @@ fn from_mic(
         json!({"device": device, "name": w.en.phrase}),
     );
     let (mut last_stats, mut last_poll) = (started, started);
+    // マイクを開き直してみた時刻。None なら、すぐに試す。
+    let mut last_open: Option<Instant> = None;
+    let (mut paused, mut lost) = (false, false);
     let mut raw = vec![0.0f32; 8192];
     let mut x16 = Vec::with_capacity(8192);
     let (mut found, mut out) = (Vec::new(), Vec::new());
     // つなぎ直す前のマイクの分（音の長さ [秒]、xrun、オーバーラン、落としたサンプル）と、知らせた取りこぼし。
     let (mut past, mut told) = ((0.0f64, 0u64, 0u64, 0u64), 0u64);
-    let totals = |past: (f64, u64, u64, u64),
-                  h: &Hearing,
-                  cap: &capture::Capture,
-                  c: &spsc::Consumer<f32>| {
-        let st = c.stats();
+    let totals = |past: (f64, u64, u64, u64), h: &Hearing, mic: &Option<Mic>| {
+        let Some((cap, consumer, _)) = mic else {
+            return past;
+        };
+        let st = consumer.stats();
         (
             past.0 + h.position() as f64 / cfg.features.sample_rate as f64,
             past.1 + cap.counters.xruns.load(Ordering::Relaxed),
@@ -549,51 +603,70 @@ fn from_mic(
     };
     while !over() {
         w.hooks.poll(SystemTime::now());
-        if cap.counters.device_lost.load(Ordering::Relaxed) {
-            println!(
-                "{} マイクが外れた。つながるまで待つ",
-                localtime::hms(SystemTime::now())
-            );
-            w.hooks
-                .fire("mic_lost", SystemTime::now(), json!({"device": device}));
-            past = totals(past, hearing, &cap, &consumer);
-            drop(cap);
-            let again = loop {
-                if over() {
-                    break None;
-                }
-                w.hooks.poll(SystemTime::now());
-                std::thread::sleep(Duration::from_millis(200));
-                if last_poll.elapsed() < Duration::from_secs(3) {
-                    continue;
-                }
-                last_poll = Instant::now();
-                if let Ok(x) = open(cfg, device) {
-                    break Some(x);
-                }
-            };
+        let now = SystemTime::now();
+        if pause_wanted() != paused {
+            paused = !paused;
+            if paused {
+                past = totals(past, hearing, &mic);
+                mic = None;
+                // それまでに聞いた音も、言いかけの一言も、ここで捨てる。
+                *hearing = Hearing::new(cfg, enroll)?.0;
+                println!("{} 一時停止（マイクを離した）", localtime::hms(now));
+                w.hooks.fire("paused", now, json!({"device": device}));
+            } else {
+                last_open = None;
+                println!("{} 一時停止を終わる", localtime::hms(now));
+                w.hooks.fire("resumed", now, json!({"device": device}));
+            }
+        }
+        if mic
+            .as_ref()
+            .is_some_and(|m| m.0.counters.device_lost.load(Ordering::Relaxed))
+        {
+            past = totals(past, hearing, &mic);
+            mic = None;
             // 途切れた音をつなげて聞かないよう、初めから作り直す。
             *hearing = Hearing::new(cfg, enroll)?.0;
-            let Some(x) = again else {
-                w.hooks
-                    .fire("stopping", SystemTime::now(), json!({"reason": "mic_lost"}));
-                w.hooks.finish(Duration::from_secs(10));
-                bail!("マイクが外れたまま終わった");
-            };
-            (cap, consumer, cond) = x;
-            println!(
-                "{} マイクが戻った。聞き取り中",
-                localtime::hms(SystemTime::now())
-            );
-            w.hooks
-                .fire("mic_back", SystemTime::now(), json!({"device": device}));
-            continue;
+            lost = true;
+            last_open = Some(Instant::now());
+            println!("{} マイクが外れた。つながるまで待つ", localtime::hms(now));
+            w.hooks.fire("mic_lost", now, json!({"device": device}));
         }
+        if mic.is_none() && !paused {
+            if last_open.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            last_open = Some(Instant::now());
+            match open(cfg, device) {
+                Ok(m) => mic = Some(m),
+                Err(e) => {
+                    // 一時停止のあとに開けないのは、ほかのプログラムが使っているときなど。
+                    if !lost {
+                        lost = true;
+                        println!(
+                            "{} マイクを開けない。開けるまで待つ: {e:#}",
+                            localtime::hms(now)
+                        );
+                        w.hooks.fire("mic_lost", now, json!({"device": device}));
+                    }
+                    continue;
+                }
+            }
+            let now = SystemTime::now();
+            if lost {
+                lost = false;
+                println!("{} マイクが戻った。聞き取り中", localtime::hms(now));
+                w.hooks.fire("mic_back", now, json!({"device": device}));
+            } else {
+                println!("{} 聞き取り中", localtime::hms(now));
+            }
+        }
+        let now = SystemTime::now();
         if last_poll.elapsed() >= Duration::from_secs(1) {
             last_poll = Instant::now();
-            let now = SystemTime::now();
             w.hooks.poll_switches(now, false);
-            let t = totals(past, hearing, &cap, &consumer);
+            let t = totals(past, hearing, &mic);
             if t.1 + t.2 > told {
                 told = t.1 + t.2;
                 println!(
@@ -611,22 +684,28 @@ fn from_mic(
         }
         if last_stats.elapsed() >= Duration::from_secs(60) {
             last_stats = Instant::now();
-            let now = SystemTime::now();
-            let t = totals(past, hearing, &cap, &consumer);
+            let t = totals(past, hearing, &mic);
             w.append(
                 "stats.jsonl",
                 &json!({
                     "ts": localtime::iso(now), "audio_s": t.0, "xruns": t.1,
-                    "spsc_overruns": t.2, "spsc_dropped_samples": t.3,
+                    "spsc_overruns": t.2, "spsc_dropped_samples": t.3, "paused": paused,
                 }),
             )?;
             w.hooks.fire(
                 "heartbeat",
                 now,
-                json!({"audio_s": t.0, "xruns": t.1, "overruns": t.2, "dropped_samples": t.3}),
+                json!({
+                    "audio_s": t.0, "xruns": t.1, "overruns": t.2, "dropped_samples": t.3,
+                    "paused": paused,
+                }),
             );
             w.prune();
         }
+        let Some((_, consumer, cond)) = &mut mic else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
         let n = consumer.pop(&mut raw);
         if n == 0 {
             std::thread::sleep(Duration::from_millis(5));
@@ -649,13 +728,59 @@ fn from_mic(
             w.prune();
         }
     }
-    let t = totals(past, hearing, &cap, &consumer);
+    let t = totals(past, hearing, &mic);
+    let reason = if lost && !paused { "mic_lost" } else { "stop" };
     w.hooks
-        .fire("stopping", SystemTime::now(), json!({"reason": "stop"}));
+        .fire("stopping", SystemTime::now(), json!({"reason": reason}));
     w.hooks.finish(Duration::from_secs(10));
+    if reason == "mic_lost" {
+        bail!("マイクが外れたまま終わった");
+    }
     println!(
         "終了: 音声 {:.1} 秒、xrun {} 回、SPSC オーバーラン {} 回（{} サンプル）",
         t.0, t.1, t.2, t.3
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pause_switch() {
+        let d = std::env::temp_dir().join(format!("umayado-pause-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = pause_path("umayado-pause", Some(&d)).unwrap().unwrap();
+        let at = |s| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let put = |text: &str, placed| {
+            std::fs::write(&p, text).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(at(placed)).unwrap();
+        };
+        let now = at(1_000);
+        assert!(!is_paused(&p, now)); // 印がない
+        for (text, placed, want) in [
+            ("", 900, true),
+            ("forever\n", 900, true),
+            ("1001\n", 900, true),
+            ("1000\n", 900, false),
+            ("950", 900, false),
+            ("950", 990, true), // 期限が過ぎたあとの touch
+        ] {
+            put(text, placed);
+            assert_eq!(is_paused(&p, now), want, "{text:?} {placed}");
+        }
+        std::fs::write(&p, [0xff, 0xfe]).unwrap(); // 読めない中身
+        assert!(is_paused(&p, now));
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(!is_paused(&p, now));
+
+        assert!(pause_path("", Some(&d)).unwrap().is_none());
+        assert!(pause_path("x", None).unwrap().is_none());
+        for bad in ["../x", "a/b", ".x"] {
+            assert!(pause_path(bad, Some(&d)).is_err());
+        }
+    }
 }
