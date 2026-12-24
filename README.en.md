@@ -73,15 +73,20 @@ The settings were also tuned on these recordings, so results for other voices, o
 
   Judging from the versions the files ask for, glibc 2.28 or later should work
 - A microphone visible to ALSA. For audio that goes through PipeWire, such as a phone used as a microphone, choose "PipeWire Sound Server" in `setup`; it records from the default input (requires `pipewire-alsa`)
-- To build: Rust 1.92 or later, a C linker (such as gcc), pkg-config and the ALSA development files
-- Access to GitHub and crates.io during installation. No network is needed after that
+- Access to GitHub during installation. No network is needed after that
+
+Rust is not required: a prebuilt binary is downloaded from [Releases](https://github.com/motoki-kentaro/Umayado/releases).
+Only if you build it yourself (`./install.sh --build`) do you need Rust 1.92 or later, a C linker (such as gcc), pkg-config, the ALSA development files and access to crates.io.
 
 ## Installation
 
 ```
-./install.sh        # builds and installs to ~/.local/bin; asks before installing anything missing
+./install.sh        # downloads the prebuilt binary into ~/.local/bin; asks before installing anything missing
 umayado setup       # microphone, name, voice registration (5 takes), threshold (30 min), trial, autostart
 ```
+
+If there is no prebuilt binary for this version yet, or it cannot be downloaded, `install.sh` builds from source instead.
+If you changed the source, build it with `./install.sh --build`.
 
 You can stop `setup` at any time and run the same command to continue. To redo a step, use for example `umayado setup --redo enroll`.
 

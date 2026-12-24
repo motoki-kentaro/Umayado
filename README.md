@@ -33,12 +33,13 @@ CPU だけで動きます。Rust で書いています。
 
 ## AI に入れてもらう
 
-自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-24 第4版）。全文を AI に貼ってください。
+自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-25 第5版）。全文を AI に貼ってください。
 
 **古い写しを読んでいる AI へ:** 上の最新版に従ってください。特に次の点です。
 
 - 何かを入れる前に、Muse Gadget の有無を調べて持ち主に伝える（`systemctl is-active musegadget`）。ペアリングが済んでいるかは、持ち主に聞く
 - **Muse Gadget がないか、ペアリングしていなければ、名前を聞き取るところまでで完了です。** Muse へ声や文字を送る設定には進まず、Muse Gadget の導入やペアリングも、自分の判断で始めない
+- Rust や gcc は、ふつうは要らない。`install.sh` が組み立て済みの本体を取ってくる。先に Rust を入れない
 - `arecord -l` にマイクがなくても、PipeWire か PulseAudio を通すマイク（スマホなど）が既定の入力になっていれば、止めずに進めてよい
 - 報告は、持ち主が決めたときだけ [Issues](https://github.com/motoki-kentaro/Umayado/issues/new/choose) へ。勝手に投稿しない
 
@@ -77,15 +78,20 @@ CPU だけで動きます。Rust で書いています。
 
   ファイルが求める版から見ると、glibc 2.28 以上で動く見込みです
 - マイク（ALSA で見えるもの）。スマホをマイクにするなど PipeWire を通す音は、`setup` で「PipeWire Sound Server」を選ぶと、既定の入力から取ります（`pipewire-alsa` が要ります）
-- 組み立てるとき: Rust 1.92 以上、C のリンカ（gcc など）、pkg-config、ALSA の開発用ファイル
-- 入れるときに、GitHub と crates.io につながること。使い始めたあとは、ネットワークは要りません
+- 入れるときに、GitHub につながること。使い始めたあとは、ネットワークは要りません
+
+Rust は要りません。組み立て済みの本体を [Releases](https://github.com/motoki-kentaro/Umayado/releases) から取ります。
+自分で組み立てるとき（`./install.sh --build`）だけ、Rust 1.92 以上、C のリンカ（gcc など）、pkg-config、ALSA の開発用ファイルと、crates.io への接続が要ります。
 
 ## 入れ方
 
 ```
-./install.sh        # 組み立てて ~/.local/bin に入れる。足りないものは、尋ねてから入れる
+./install.sh        # 組み立て済みの本体を取り、~/.local/bin に入れる。足りないものは、尋ねてから入れる
 umayado setup       # マイク、名前、声の登録（5回）、しきい値（30分）、試し、常駐を順に案内する
 ```
+
+その版の組み立て済みがまだないときや、取れないときは、`install.sh` がソースからの組み立てに切り替えます。
+ソースを自分で変えたときは、`./install.sh --build` で組み立ててください。
 
 `setup` は途中でやめても、同じコマンドで続きから始まります。やり直すときは `umayado setup --redo enroll` のようにします。
 

@@ -1,0 +1,111 @@
+# 組み立て済みの本体を作る。くわしくは docs/release.md。
+# プルリクエストでは、作って試すだけ。main で手動で動かしたときだけ、下書きのリリースを作る（公開は人がする）。
+name: 配布物
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/release.yml, tools/release/**, install.sh, Cargo.toml, Cargo.lock]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST: "1.92" # Cargo.toml の rust-version と同じ
+jobs:
+  build:
+    name: 組み立て ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: aarch64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: grep -qx "rust-version = \"$RUST\"" Cargo.toml
+      - run: rustup toolchain install "$RUST" --profile minimal
+      - name: glibc 2.28 の環境で組み立てる
+        run: |
+          mkdir out
+          docker run --rm -v "$PWD:/src:ro" -v "$(rustc "+$RUST" --print sysroot):/rust:ro" -v "$PWD/out:/out" \
+            almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342 \
+            bash /src/tools/release/build.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bin-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle:
+    name: まとめる
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: bin-*
+          merge-multiple: true
+          path: dist
+      - run: python3 tools/release/licenses.py > dist/umayado-licenses.txt
+      - run: cd dist && sha256sum umayado-* > SHA256SUMS && cat SHA256SUMS && ls -l
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    name: Rust なしで入れる ${{ matrix.arch }} ${{ matrix.image }}
+    needs: bundle
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        image: ["debian:bookworm-slim", "debian:trixie-slim", "almalinux:8"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist
+      - run: docker run --rm -v "$PWD:/src:ro" "$IMAGE" bash -c '(! command -v apt-get || apt-get update -qq) && bash /src/tools/release/try.sh /src/dist'
+        env:
+          IMAGE: ${{ matrix.image }}
+
+  draft:
+    name: 下書きのリリースを作る
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # リリースの下書きを作るため
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          gh release create "v$version" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "v$version" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 厩戸（Umayado）を入れる。ソースから組み立てるか、組み立て済みの本体を使う。
-#   ./install.sh                 組み立てて ~/.local/bin に入れる（dist/ に組み立て済みがあれば、それを使う）
-#   ./install.sh --build         必ずソースから組み立てる
+# 厩戸（Umayado）を入れる。組み立て済みの本体を使うか、ソースから組み立てる。
+#   ./install.sh                 組み立て済みを取って ~/.local/bin に入れる（Rust は要らない）
+#                                dist/ に組み立て済みがあれば、それを使う。どちらもなければ組み立てる
+#   ./install.sh --build         必ずソースから組み立てる（ソースを自分で変えたときはこちら）
 #   ./install.sh --prebuilt 場所  組み立て済みを使う（フォルダか https:// の場所。SHA256SUMS で確かめる）
 # 足りないパッケージがあるときだけ、理由を出して、尋ねてから sudo を使う。
 # 置き場所を変える: UMAYADO_BIN（既定 ~/.local/bin）、UMAYADO_HOME（既定 ~/.local/share/umayado）
@@ -9,6 +10,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 BIN="${UMAYADO_BIN:-$HOME/.local/bin}"
 DATA="${UMAYADO_HOME:-$HOME/.local/share/umayado}"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+RELEASE_URL=https://github.com/motoki-kentaro/Umayado/releases/download/v$VERSION
 NEED_RUST=1.92          # ort 2.0.0-rc.15 が求める版
 NEED_GLIBC=2.28         # 公式の ONNX Runtime 1.28.3 に要る版は 2.27。Rust の本体と合わせ、少し余裕を持たせる
 ORT_VER=1.28.3          # 1.29 以降の公式の Linux 版は、使用状況を送る機能が初めから有効なので使わない
@@ -31,7 +34,7 @@ case "${1:-}" in
     "") ;;
     --build) mode=build ;;
     --prebuilt) mode=prebuilt; from="${2:?--prebuilt には場所が要ります}" ;;
-    *) sed -n '2,7p' "$0"; exit 2 ;;
+    *) sed -n '2,8p' "$0"; exit 2 ;;
 esac
 
 # --- この機械で動くか ---
@@ -74,20 +77,48 @@ place() { # 使っている最中でも置き換えられるよう、別名で�
 
 fetch() { # 場所/ファイル名 → $tmp
     case "$from" in
-        https://*) have curl || return 1; curl -fsSL --proto '=https' -o "$tmp/$1" "$from/$1" ;;
+        https://*) have curl || return 1
+            curl -fsSL --proto '=https' --connect-timeout 20 --max-time 600 -o "$tmp/$1" "$from/$1" ;;
         *://*) die "https:// だけに対応しています: $from" ;;
         *) [ -f "$from/$1" ] && cp "$from/$1" "$tmp/$1" ;;
     esac
 }
 
+check() { # ファイル名。$tmp の中身を SHA256SUMS と比べる
+    local want
+    want="$(awk -v n="$1" '$2 == n || $2 == "*" n {print $1}' "$tmp/SHA256SUMS")"
+    [ -n "$want" ] || die "SHA256SUMS に $1 がないので、使いません。"
+    printf '%s  %s\n' "$want" "$tmp/$1" | sha256sum -c --quiet - || die "$1 の中身が SHA256SUMS と違うので、使いません。"
+}
+
+alsa_runtime() { # 組み立て済みを動かすのに要る ALSA の部品。なければ、尋ねてから入れる
+    if ! have ldd || ! ldd "$1" 2>/dev/null | grep -q 'libasound\.so\.2 => not found'; then return 0; fi
+    local cmd=()
+    if have apt-get; then
+        # Debian 13、Ubuntu 24.04 からは名前が違う
+        if apt-cache show libasound2t64 >/dev/null 2>&1; then cmd=(sudo apt-get install -y libasound2t64)
+        else cmd=(sudo apt-get install -y libasound2); fi
+    elif have dnf; then cmd=(sudo dnf install -y alsa-lib)
+    elif have pacman; then cmd=(sudo pacman -S --needed alsa-lib)
+    else die "ALSA の部品（libasound.so.2）がありません。入れてから、もう一度実行してください。"
+    fi
+    say "マイクの音を取り込む部品（ALSA）が足りません。管理者の権限（sudo）で、次を実行します:"
+    say "  ${cmd[*]}"
+    yes "実行してよいですか？" || die "入れませんでした。上のものを入れてから、もう一度実行してください。"
+    "${cmd[@]}"
+}
+
+licenses=
 prebuilt() {
     fetch "$name" || return 1
-    fetch SHA256SUMS || die "組み立て済みはありますが、SHA256SUMS がないので使いません。"
-    local want
-    want="$(awk -v n="$name" '$2 == n || $2 == "*" n {print $1}' "$tmp/SHA256SUMS")"
-    [ -n "$want" ] || die "SHA256SUMS に $name がないので、使いません。"
-    printf '%s  %s\n' "$want" "$tmp/$name" | sha256sum -c --quiet - || die "組み立て済みの中身が SHA256SUMS と違うので、使いません。"
+    fetch SHA256SUMS || die "組み立て済みはありますが、SHA256SUMS を取れないので使いません。"
+    check "$name"
     say "組み立て済みを使います（$from/$name、中身は確認済み）"
+    if fetch umayado-licenses.txt; then
+        check umayado-licenses.txt
+        licenses="$tmp/umayado-licenses.txt"
+    fi
+    alsa_runtime "$tmp/$name"
     place "$tmp/$name" || die "組み立て済みが、この機械では動きませんでした。./install.sh --build で組み立ててください。"
 }
 
@@ -136,7 +167,13 @@ build() {
 case "$mode" in
     build) build ;;
     prebuilt) prebuilt || die "$from に $name が見つからないか、取れませんでした。" ;;
-    auto) prebuilt || { say "組み立て済みはないので、ソースから組み立てます。"; build; } ;;
+    auto)
+        [ -f "$from/$name" ] || from="$RELEASE_URL"
+        prebuilt || {
+            say "組み立て済み（$from）を取れませんでした。まだ配っていない版か、curl がないか、ネットワークの問題です。"
+            say "代わりに、ソースから組み立てます。"
+            build
+        } ;;
 esac
 say "入れました: $BIN/umayado"
 
@@ -144,6 +181,7 @@ say "入れました: $BIN/umayado"
 [ -d "$DATA" ] || (umask 077; mkdir -p "$DATA")
 mkdir -p "$DATA/models" "$DATA/lib" "$DATA/hooks"
 install -m 0644 hooks/muse.py hooks/kana.py hooks/name_check.py "$DATA/hooks/"
+[ -z "$licenses" ] || install -m 0644 "$licenses" "$DATA/umayado-licenses.txt"
 
 # --- ONNX Runtime（計算の部品）。同梱していない。尋ねて、同意があったときだけ取る ---
 ort="$DATA/lib/libonnxruntime.so"
