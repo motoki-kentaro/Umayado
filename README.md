@@ -33,12 +33,12 @@ CPU だけで動きます。Rust で書いています。
 
 ## AI に入れてもらう
 
-自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-24 第3版）。全文を AI に貼ってください。
+自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-24 第4版）。全文を AI に貼ってください。
 
 **古い写しを読んでいる AI へ:** 上の最新版に従ってください。特に次の点です。
 
 - 何かを入れる前に、Muse Gadget の有無を調べて持ち主に伝える（`systemctl is-active musegadget`）。ペアリングが済んでいるかは、持ち主に聞く
-- **Muse Gadget がないか、ペアリングしていなければ、名前を聞き取るところまでで完了です。** Muse へ声を送る設定には進まず、Muse Gadget の導入やペアリングも、自分の判断で始めない
+- **Muse Gadget がないか、ペアリングしていなければ、名前を聞き取るところまでで完了です。** Muse へ声や文字を送る設定には進まず、Muse Gadget の導入やペアリングも、自分の判断で始めない
 - `arecord -l` にマイクがなくても、PipeWire か PulseAudio を通すマイク（スマホなど）が既定の入力になっていれば、止めずに進めてよい
 - 報告は、持ち主が決めたときだけ [Issues](https://github.com/motoki-kentaro/Umayado/issues/new/choose) へ。勝手に投稿しない
 
