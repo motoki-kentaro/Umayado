@@ -151,8 +151,8 @@ print(json.dumps({"text": text}, ensure_ascii=False))
 
 ## 同梱のフック: Muse
 
-`hooks/muse.py` は、`utterance` なら音声メモを、`transcript` なら文字を、Muse の専用サイドチャットへ送ります。
-音声を送るには、先に送信口を足します（`tools/muse/README.md`）。
+`hooks/muse.py` は、名前のあとの一言を、Muse の専用サイドチャットへ送ります。声か文字の、どちらか片方です。
+`tools/muse/setup.sh` が、選び方から案内します。声を送るには、先に送信口を足します（`tools/muse/README.md`）。
 
 ```toml
 [[hook]]
@@ -168,6 +168,17 @@ timeout_s = 90.0
 ```
 
 **有効にすると、間違って反応した音も家の外へ出ます。** 最長15秒です。上限と `switch` は外さないことをおすすめします。
+
+文字で送るとき（試作。[dictation.md](dictation.md) が先に要ります）は、次の2行を変えます。
+
+```toml
+on = ["transcript"]
+run = ["python3", "-I", "hooks/muse.py", "--text", "--session-id", "専用サイドチャットのID"]
+```
+
+- 声は送りません。`--kana` を足すと、ひらがなに直して送ります（部品が要るので、`setup.sh` で入れてください）
+- 届く文の例: `[umayado] 2026-12-24T20:00:00+09:00 conf=0.63 声の聞き取り（誤字あり）: おーいみゅーずおんりょうあげて`
+- 声と文字のフックを両方書いても、1回の呼びかけで送るのは、先に動いた片方だけです
 
 ## 注意
 

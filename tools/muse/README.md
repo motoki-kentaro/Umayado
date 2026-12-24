@@ -5,6 +5,8 @@
 
 **有効にすると、聞き間違えたときの部屋の音や会話も、Muse へ送られます。**
 
+文字を送る形（試作）も選べます。文字は musegadget にもとからある受け口に渡すので、`switch.sh` も管理者の権限も要りません。
+
 ## switch.sh が変えるもの
 - 足す: `/opt/umayado/run.py`、`/opt/umayado/umayado_service.py`、`/etc/systemd/system/musegadget.service.d/umayado.conf`（起動コマンドの差し替え）
 - 変えない: `/opt/musegadget`（SDK）、`/etc/systemd/system/musegadget.service`、ペアリング情報

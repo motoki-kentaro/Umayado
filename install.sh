@@ -143,7 +143,7 @@ say "入れました: $BIN/umayado"
 # --- 置き場所。声を置くので、新しく作るときは本人だけが読めるようにする ---
 [ -d "$DATA" ] || (umask 077; mkdir -p "$DATA")
 mkdir -p "$DATA/models" "$DATA/lib" "$DATA/hooks"
-install -m 0644 hooks/muse.py "$DATA/hooks/muse.py"
+install -m 0644 hooks/muse.py hooks/kana.py "$DATA/hooks/"
 
 # --- ONNX Runtime（計算の部品）。同梱していない。尋ねて、同意があったときだけ取る ---
 ort="$DATA/lib/libonnxruntime.so"
