@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/audio", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+authors = ["Kentaro Motoki"]
+
+[workspace.dependencies]
+umayado-core = { path = "crates/core" }
+umayado-audio = { path = "crates/audio" }
+cpal = "0.18.2"
+alsa = "0.11.0"
+realfft = "3.5.1"
+rubato = "5.1.1"
+hound = "3.5.1"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+anyhow = "1.0.105"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+libc = "0.2.192"
+# 埋め込みの推論。ONNX Runtime は組み込まず、公式の配布物を実行時に読み込む（古い glibc でも動くように）。
+# 使う版は 1.28.3。1.29 以降の公式の Linux 版は、使用状況を Microsoft へ送る機能が初めから有効なので使わない。
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-28"] }
+
+[profile.release]
+debug = 1

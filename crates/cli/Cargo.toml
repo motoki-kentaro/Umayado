@@ -1,0 +1,23 @@
+[package]
+name = "umayado-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "umayado"
+path = "src/main.rs"
+
+[dependencies]
+umayado-core.workspace = true
+umayado-audio.workspace = true
+clap.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+libc.workspace = true
+cpal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

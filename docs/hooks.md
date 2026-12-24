@@ -1,0 +1,175 @@
+# フック
+
+厩戸の仕事は「呼ばれたことを聞き分けて、続きの一言を切り出す」までです。その先は、フックに任せます。
+できごとが起きるたびに、設定に書いた**プログラムを起動する**か、**HTTP で JSON を送り**ます。
+
+**書かなければ、何も起動せず、音も文字もどこへも出ません。**
+
+```toml
+[[hook]]
+name = "my_hook"
+on = ["utterance"]
+run = ["/home/you/bin/my-hook"]
+```
+
+## できごと
+
+| 名前 | いつ |
+|---|---|
+| `ready` | 聞き始めた |
+| `stopping` | 終わる |
+| `mic_lost` / `mic_back` | マイクが外れた／戻った |
+| `audio_lost` | 音を取りこぼした |
+| `heartbeat` | 1分ごと。取りこぼしの数など |
+| `wake` | 名前を聞いた直後 |
+| `near` | 惜しかった（名前に似ていたが、反応しない） |
+| `speech_start` | 名前のあと、続きを話し始めた（マイクのときだけ） |
+| `name_only` | 名前だけで、続きがなかった |
+| `utterance` | 続きの一言を切り出した |
+| `transcript` | 書き起こしのフックが文字を出した |
+| `started` | フックが動き出した |
+| `delivered` | フックがうまく終わった |
+| `failed` | フックが失敗した（打ち切りを含む） |
+| `limited` | 上限や間隔のため、フックを動かさなかった |
+
+1回の呼びかけの流れ: `wake` →（`speech_start`）→ `utterance` か `name_only`
+
+- 終わりの4つは、ほかのフックの結果です。`from = ["muse"]` と書くと、そのフックの分だけになります
+- 結果で動いたフックの結果は、知らせません。失敗が失敗を呼び続けないようにするためです
+- `wake` の直後に音を鳴らすと、一息で言った命令に重なります。返事の音は `utterance` 以降がおすすめです
+
+## 渡す JSON
+
+`run` では標準入力に1行、`post` では本文に入ります。
+
+| 項目 | 中身 |
+|---|---|
+| `version` | 形の版。いまは 1。項目が増えるだけなら変わらない |
+| `event` | できごとの名前 |
+| `eventID` | できごとごとの ID（UUIDv7） |
+| `callID` | 同じ呼びかけから出たできごとは、同じ ID（UUIDv7） |
+| `ts` | 時刻（秒まで、時差つき） |
+| `name` | 登録した呼び名 |
+| `text` | `transcript` では書き起こした文字。ほかでは呼び名 |
+| `distance` / `threshold` | 登録した声との距離と、しきい値。小さいほど近い |
+| `conf` | 近さの目安。距離 0 で 1、しきい値で 0.5。**確率ではない** |
+| `clip` | 録音のファイル名 |
+| `path` | 録音の場所（`run` だけ） |
+| `length_s` / `speech_s` | 録音の長さ／名前のあとの声の長さ [秒] |
+| `truncated` | 最長（15秒）で打ち切ったか |
+| `hook` / `cause` | 結果のできごとで、動いたフックの名前と、そのもとのできごと |
+| `seconds` / `error` / `reason` | かかった時間／失敗の理由／動かさなかった理由 |
+| `data` | `emit` で流したとき、フックが出した JSON の全体 |
+
+できごとによって、ない項目もあります。知らない項目は読み飛ばしてください。
+録音は16kHzモノラル16bitのWAVです。`hear.keep_days`（初期値7日）を過ぎると消えます。
+
+## 設定
+
+| 項目 | 初期値 | 中身 |
+|---|---|---|
+| `name` | （必須） | フックの名前 |
+| `on` | （必須） | 動かすできごと。いくつでも |
+| `run` / `post` | どちらか一方 | プログラムと引数の配列／`http://` の宛先 |
+| `from` | 全部 | 結果のできごとを、どのフックの分だけにするか |
+| `enabled` | `true` | `false` なら使わない |
+| `timeout_s` | 10 | 打ち切るまでの秒数 |
+| `max_per_hour` | 0（なし） | 1時間の上限。失敗も数える。再起動しても続きから数える |
+| `min_interval_s` | 0 | 続けて動かす最短の間隔 |
+| `min_speech_s` | 0 | 続きの声がこれより短ければ動かさない |
+| `queue` | 4 | 動いている間に来た分を、いくつまで待たせるか。溢れたら捨てる |
+| `switch` | なし | 有効の印のファイル名（`$XDG_RUNTIME_DIR` の中）。印がある間しか動かない。中身は期限（UNIX時刻、1時間先まで）か `forever` |
+| `emit` | なし | 標準出力の JSON を、次のできごととして流す |
+| `mute_s` | 0 | 動かしたあと、名前に反応しない秒数。音を鳴らすフック用 |
+
+決まりごと:
+- シェルは通しません。`~` や `$HOME`、`|` は使えないので、必要ならスクリプトを1つ作って指定してください
+- 終了コードが0なら成功です。HTTPは200番台が成功です
+- 失敗しても、やり直しません
+- フックが遅くても落ちても、耳は止まりません。同じフックは1つずつ動きます
+- 標準出力は64KBまで。標準エラー出力は、厩戸の画面にそのまま出ます
+- 記録は、保存先の `hooks.jsonl` に残ります
+
+## 例1: 呼ばれたらLEDを点ける
+
+```toml
+[[hook]]
+name = "led_on"
+on = ["wake"]
+run = ["/usr/bin/pinctrl", "set", "17", "op", "dh"]
+
+[[hook]]
+name = "led_off"
+on = ["utterance", "name_only"]
+run = ["/usr/bin/pinctrl", "set", "17", "op", "dl"]
+```
+
+GPIO17につないだLEDの例です。番号は、自分のつなぎ方に合わせてください。
+
+## 例2: Home Assistant に知らせる
+
+Home Assistant でWebhookのオートメーションを作り、そのIDを書きます。
+
+```toml
+[[hook]]
+name = "home_assistant"
+on = ["wake", "utterance"]
+post = "http://homeassistant.local:8123/api/webhook/自分で決めたID"
+```
+
+オートメーションの中では `trigger.json.event` などで読めます。`https` には対応していないので、必要なら `run` で `curl` を使ってください。
+
+## 例3: 書き起こして、文字を次へ渡す
+
+```toml
+[[hook]]
+name = "stt"
+on = ["utterance"]
+run = ["/home/you/bin/my-stt"]
+emit = "transcript"
+timeout_s = 30.0
+
+[[hook]]
+name = "on_text"
+on = ["transcript"]
+run = ["/home/you/bin/do-something"]
+```
+
+`my-stt` は、標準入力の JSON から `path` を読み、書き起こした結果を JSON で1つ出します。
+
+```python
+#!/usr/bin/env python3
+import json, sys
+event = json.load(sys.stdin)
+text = transcribe(event["path"])       # 好きな書き起こしに置き換える
+print(json.dumps({"text": text}, ensure_ascii=False))
+```
+
+- `text` が空か、何も出さなければ、`transcript` は流れません（聞き取れなかったときは、何もしない）
+- つなげられるのは4段までです
+- 書き起こしそのものは、厩戸には入っていません
+
+## 同梱のフック: Muse
+
+`hooks/muse.py` は、`utterance` なら音声メモを、`transcript` なら文字を、Muse の専用サイドチャットへ送ります。
+音声を送るには、先に送信口を足します（`tools/muse/README.md`）。
+
+```toml
+[[hook]]
+name = "muse"
+on = ["utterance"]
+run = ["python3", "-I", "hooks/muse.py", "--session-id", "専用サイドチャットのID"]
+switch = "umayado-send"   # tools/muse/auto_send.sh on の間だけ送る
+max_per_hour = 10
+min_interval_s = 3.0
+min_speech_s = 0.4
+queue = 0
+timeout_s = 90.0
+```
+
+**有効にすると、間違って反応した音も家の外へ出ます。** 最長15秒です。上限と `switch` は外さないことをおすすめします。
+
+## 注意
+
+- フックのプログラムは、厩戸と同じ権限で動きます。信用できるものだけを書いてください
+- `text` には、よその人やテレビの言葉も入ります。そのままコマンドとして実行しないでください

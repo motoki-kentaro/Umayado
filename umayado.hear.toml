@@ -1,0 +1,94 @@
+# Umayado の設定の見本（全部の項目）。umayado setup が作る umayado.toml には、初期値と違うものだけを書く。
+# 書かなかった項目は初期値になる。
+
+[highpass]
+# 特徴量の直前に、連続した音へ掛ける（履歴バッファには生の音を残す）。
+# マイクの音に約 11.5Hz の不可聴の揺れが乗っており、RMS と特徴量を狂わせるため。
+cutoff_hz = 100.0     # 遮断周波数 [Hz]（0 で無効）
+order = 4             # Butterworth の次数（2 の倍数）
+
+[features]
+sample_rate = 16000   # 入力のサンプリングレート [Hz]
+window_ms = 25.0      # 窓の長さ [ms]
+hop_ms = 10.0         # ずらし幅 [ms]
+n_mels = 80           # メル帯域の数
+# n_fft = 512         # 省略時は窓長以上の最小の2のべき乗
+f_min = 0.0           # メルフィルタの下限 [Hz]
+# f_max = 8000.0      # 省略時はナイキスト周波数
+preemphasis = 0.97    # フレームごとのプリエンファシス（0 で無効）
+log_floor = 1e-10     # log を取る前の下限値
+
+[capture]
+target_rate = 16000   # 処理系に渡すサンプリングレート [Hz]
+spsc_ms = 2000        # スレッド間 SPSC バッファの長さ [ms]
+backend = "alsa"      # "alsa"（周期とバッファを別々に指定できる）か "cpal"（バッファ = 周期×2 固定）
+period_ms = 20.0      # デバイスに要求する周期 [ms]
+buffer_ms = 200.0     # デバイスに要求するバッファ [ms]（alsa のみ）
+
+[collect]
+tuning_dates = ["2026-12-23"]  # この日の録音は調整用。ほかの日は最終評価用（方式としきい値を決めるまで使わない）
+day_starts_hour = 5   # 5時より前は前日として扱う（夜の録音が0時をまたいでも同じ日）
+pad_s = 1.0           # 前後の余白 [秒]
+monologue_s = 180.0   # 独り言の長さ [秒]
+clip_dbfs = -1.0      # デバイスの生サンプルのピークがこれ以上なら音割れ
+low_loud_dbfs = -55.0 # 声の最大（250ms RMS、ハイパス後）がこれ未満なら音量不足。2026-12-23 の呼びかけ20件は -50.0〜-40.1
+min_snr_db = 10.0     # 声と背景の差（ハイパス後）がこれ未満なら音量不足。2026-12-23 の台本41件は 16.7〜31.2 dB
+
+[wake]
+# 名前検出（埋め込み＋DTW）。モデルは Umayado に同梱しない。
+# local-wake 0.1.2 の lwake/models/speech-embedding.onnx を models/ に置く。
+model_path = "models/speech-embedding.onnx"
+model_sha256 = "0140c2b1455c016783f9b859e16f47b5187c69079503cd053f406b86f9094560"
+runtime_path = "lib/libonnxruntime.so"  # 公式の ONNX Runtime 1.28.3。install.sh が、同意を得てから取る
+runtime_sha256 = ""          # 空なら、確かめてある公式 1.28.3 のものだけを受け付ける
+threshold = 0.083            # 距離がこれ未満で検出（仮の値。2026-12-24 決定。しきい値決め用の台本を録ったら見直す）
+candidate_threshold = 0.103  # これ未満の惜しい音は「候補」として保存
+match_mode = "reflen"          # 窓の末尾から、登録音と同じ長さだけを比べる（速い案）
+use_calibrated = true          # しきい値は登録ごとに calibrate で決めたものを使う（上の threshold は使わない）
+max_threshold = 0.093          # calibrate が決めるしきい値の上限（静かな部屋で緩くなりすぎないように。仮の値）
+buffer_s = 2.0               # バッファ [秒]
+slide_s = 0.25               # ずらし幅 [秒]
+normalize = true             # バッファと参照の音量をそろえる
+norm_target_dbfs = -25.0
+norm_max_gain_db = 30.0
+intra_threads = 1            # 推論のスレッド数
+
+[watch]
+# 見張りモード（listen）。検出しても何も動かさない。~/wake には書かない。
+out_dir = "data/watch"
+pre_s = 2.0                  # 区間の前に付ける音 [秒]
+post_s = 2.0                 # 区間の後に付ける音 [秒]
+keep_days = 7.0              # これより古い保存は消す
+max_bytes = 1073741824       # 合計 1GB を超えたら古いものから消す
+stats_interval_s = 60.0      # 状態を stats.jsonl に書く間隔 [秒]
+
+[utterance]
+max_s = 15.0               # 名前の検出からの最長 [秒]
+start_timeout_s = 4.0      # 続きの声が始まるまで待つ長さ [秒]
+end_silence_s = 0.8        # これだけ静かなら言い終わり [秒]
+tail_s = 0.3               # 言い終わりの後ろに付ける音 [秒]
+lead_s = 0.5               # 名前の前に付ける音 [秒]
+voice_over_floor_db = 10.0 # 声とみなす、背景との差 [dB]
+voice_below_name_db = 20.0 # 声とみなす、名前を呼んだ声との差の上限 [dB]
+gap_s = 0.2                # 名前と続きのあいだの切れ目とみなす静けさ [秒]
+min_joined_s = 0.45        # 切れ目なしに続くとき、続きの声とみなす長さ [秒]
+dip_db = 10.0              # 声がこれだけ下がって戻ったら谷とみなす。のばした「まー」と言葉を分ける [dB]
+long_joined_s = 1.0        # 谷がなくても、これだけ続けば続きの声とみなす [秒]
+min_run_s = 0.05           # これより短い音では、言い終わりを延ばさない [秒]
+min_after_gap_s = 0.2      # 切れ目のあとに始まるとき、続きの声とみなす長さ [秒]
+
+[hear]
+device = ""                # マイクの ID（umayado devices で調べる）。hear で -d を省いたときに使う
+name = "default"           # 登録の名前。hear で --name を省いたときに使う
+out_dir = "data/heard"
+keep_days = 7.0
+max_bytes = 1073741824
+
+# フック: できごとが起きたときに、プログラムを起動するか、HTTP で JSON を送る。
+# 書かなければ、何も起動せず、どこへも送らない。書き方と例は docs/hooks.md。
+# 送り先など家ごとの値は data/hear.local.toml に書く（Git に入れない）。
+#
+# [[hook]]
+# name = "my_hook"
+# on = ["utterance"]
+# run = ["/home/you/bin/my-hook"]

@@ -1,0 +1,7 @@
+/target
+/data/
+*.wav
+/.venv*/
+__pycache__/
+/models/
+/lib/

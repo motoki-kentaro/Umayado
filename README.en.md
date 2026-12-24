@@ -1,0 +1,152 @@
+![Umayado: sound waves flow into an ear and come out as digital data](docs/assets/hero.webp)
+
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?logo=rust)](Cargo.toml)
+![Linux](https://img.shields.io/badge/Linux-aarch64%20%7C%20x86__64-333333?logo=linux&logoColor=white)
+![Raspberry Pi 5](https://img.shields.io/badge/Raspberry%20Pi-5-C51A4A?logo=raspberrypi&logoColor=white)
+
+[日本語](README.md)
+
+# Umayado (厩戸)
+
+- **Call it by a name you choose.** There is no fixed wake word
+- **It is light.** About 10% of one CPU core on a Raspberry Pi 5
+- **Audio stays with you.** Everything runs locally unless you set up a destination yourself
+
+> December 24, 2026, 2:19:41 — Umayado hears its first voice.
+>
+> Same day, 12:20:25 — for the first time, a call turns on the light.
+
+Umayado is a Japanese voice engine that hears when you call it by the name you gave it, and cuts out the words that follow.
+It runs on the CPU alone and is written in Rust.
+
+It is named after Prince Umayado (Prince Shōtoku), who is said to have understood ten people speaking at once.
+The aim is to pick out only the words meant for it from all the voices and sounds in a room.
+
+**Work in progress.** Today it can hear a registered call plus name (for example "Ōi Muse"; *ōi* is Japanese for "hey"),
+cut out and save what you say next, and pass it to any program through hooks.
+It does not transcribe or interpret speech. That is up to the program you pass it to.
+
+You register your own voice. How often it reacts to people who are not registered has not been measured.
+The setup prompts and command output are in Japanese.
+
+## Principle
+
+**When in doubt, ignore.** Missing a call is acceptable. Acting by mistake is not.
+The worst failure is a switch flipping by itself because of something said on TV.
+
+## Goals and status
+
+| | Goal | Status (2026-12-24) |
+|---|---|---|
+| False triggers | 0 in 24 hours with the TV on | Not measured |
+| Missed calls | At most 1 in 10 (registered speaker, TV muted) | Not measured on recordings from another day |
+| Response | Within 300 ms from the end of the name to detection | **Not met.** Median 0.52 s, maximum 0.79 s in the previous version. Not measured in the current version |
+
+The voice tests used one speaker, the developer, and a different name the developer had chosen (*ōi* plus a four-mora name).
+The settings were also tuned on these recordings, so results for other voices, other names or other days are unknown.
+
+- The name followed by a command: 5 of 5 were cut out. The name alone: 10 of 10 were discarded
+- *Ōi* followed by similar-sounding words: 1 of 5 triggered by mistake
+- The name or similar words without *ōi*: 7 of 31 triggered
+- From the end of speech to deciding that it ended: 0.75–0.80 s
+- Uses about 10% of one CPU core and about 43 MB of memory on a Raspberry Pi 5
+
+## Requirements
+
+- Linux on 64-bit ARM (aarch64) or x86_64, with glibc (musl systems such as Alpine do not work)
+
+  | Environment | What was checked |
+  |---|---|
+  | Raspberry Pi 5, Debian 13 based (glibc 2.41) | Works, including listening through a microphone |
+  | Debian 12 / Raspberry Pi OS bookworm (glibc 2.36) | Detection from recordings works in an environment assembled from its packages. **Not checked on a real machine** |
+  | x86_64 | **Detection not checked** |
+
+  Judging from the versions the files ask for, glibc 2.28 or later should work
+- A microphone visible to ALSA
+- To build: Rust 1.92 or later, a C linker (such as gcc), pkg-config and the ALSA development files
+- Access to GitHub and crates.io during installation. No network is needed after that
+
+## Installation
+
+```
+./install.sh        # builds and installs to ~/.local/bin; asks before installing anything missing
+umayado setup       # microphone, name, voice registration (5 takes), threshold (30 min), trial, autostart
+```
+
+You can stop `setup` at any time and run the same command to continue. To redo a step, use for example `umayado setup --redo enroll`.
+
+Two files are not included. `install.sh` shows the source, size and license, and downloads them only if you agree.
+
+- The inference library: Microsoft's official ONNX Runtime 1.28.3 (8–9 MB)
+- The model that turns voice into numbers (2.4 MB)
+
+Only this version of ONNX Runtime is accepted, because the official Linux builds from 1.29 on have a feature that sends usage data to Microsoft turned on by default.
+
+- Settings, registered voices and captured audio are kept in `~/.local/share/umayado`
+- Audio around each detection is kept for 7 days (up to 1 GB in total). It may contain household sounds and conversations, so handle it with care
+- By default, nothing is sent anywhere
+
+If you enabled autostart:
+
+```
+journalctl --user -u umayado -f              # watch
+systemctl --user disable --now umayado       # stop
+```
+
+Connecting to Muse is optional. `tools/muse/setup.sh` guides you through it.
+**Once enabled, sounds from your room are also sent to Muse whenever Umayado mishears.**
+
+## How it works
+
+1. Capture audio from the USB microphone and convert it to 16 kHz mono
+2. Remove low rumble with a 100 Hz high-pass filter
+3. Turn the last 2 seconds into embeddings and compare them with the registered voice using DTW (dynamic time warping)
+4. Report a detection when the distance is below the threshold. The threshold is set for each registration from the everyday sound of the room
+5. If speech follows the name, cut it out up to its end, save it and notify the hooks
+
+## Roadmap
+
+- [x] v0.1 Ears: capture, recording, features
+- [x] v0.2 Name: detecting the registered call
+- [x] v0.3 Cutting out: the words after the name
+- [x] v0.4 Connections: hooks, sending to Muse (optional)
+- [ ] v1.0: long-term measurement of false triggers, release
+
+## Built with
+
+- Embedding model: Google's [speech_embedding](https://www.kaggle.com/models/google/speech-embedding) (Apache 2.0), converted to ONNX by local-wake
+- Inference: [ONNX Runtime](https://onnxruntime.ai/) 1.28.3 (through [ort](https://github.com/pykeio/ort))
+
+## Hooks
+
+When it hears the name, cuts out what follows and so on, Umayado can start any program or send an HTTP request.
+Use this for transcription or home control. See [docs/hooks.md](docs/hooks.md) (in Japanese).
+
+### Ideas for hooks
+
+- Blink an LED strip connected to the device while it is listening (addressable LEDs look even better)
+  … start on `wake`, stop on `utterance` and `name_only`
+- Play a sound you prepared when it has finished listening … play on `utterance`
+
+Let your imagination run wild!
+
+This example plays a prepared sound. Add it to `~/.local/share/umayado/umayado.toml` and restart Umayado.
+
+```toml
+[[hook]]
+name = "chime"
+on = ["utterance"]
+run = ["aplay", "-q", "/home/you/sounds/ok.wav"]
+mute_s = 3.0   # seconds to ignore the name after playback starts
+```
+
+Make `mute_s` slightly longer than the sound, so that Umayado does not react to its own speaker.
+
+## Author and license
+
+Author: Kentaro Motoki
+
+[MIT License](LICENSE). Licenses of the components and the model are listed in [THIRD_PARTY.md](THIRD_PARTY.md) (in Japanese).
+
+The hero image was generated with Google Gemini.

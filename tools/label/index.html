@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>クリップの○×付け</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e2e0db;
+          --real:#1f7a4d; --false:#b3261e; --unk:#7a6a1f; --accent:#2b5fd9; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161617; --card:#222224; --ink:#ececee; --mute:#9a9aa0; --line:#38383b;
+            --real:#4cc38a; --false:#ff6b5e; --unk:#d9c25a; --accent:#7aa2ff; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.6 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif;
+         background:var(--bg); color:var(--ink); }
+  main { max-width:640px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--mute); font-size:13px; margin-bottom:16px; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin:8px 0 4px; }
+  .bar > div { height:100%; background:var(--accent); width:0; transition:width .2s; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-top:16px; }
+  .meta { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:14px; }
+  .meta dt { color:var(--mute); } .meta dd { margin:0; font-variant-numeric:tabular-nums; }
+  audio { width:100%; margin:16px 0 8px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  button { font:inherit; padding:10px 14px; border-radius:10px; border:1px solid var(--line);
+           background:var(--card); color:var(--ink); cursor:pointer; flex:1 1 0; min-width:96px; }
+  button:hover { border-color:var(--ink); }
+  button kbd { font:12px ui-monospace, monospace; color:var(--mute); margin-left:6px; }
+  button.real { border-color:var(--real); color:var(--real); }
+  button.false { border-color:var(--false); color:var(--false); }
+  button.unknown { border-color:var(--unk); color:var(--unk); }
+  button.sel { color:#fff; } button.real.sel { background:var(--real); }
+  button.false.sel { background:var(--false); } button.unknown.sel { background:var(--unk); }
+  #causes { display:none; } #causes.show { display:flex; }
+  .hint { color:var(--mute); font-size:13px; margin-top:16px; }
+  .status { font-size:14px; margin-top:12px; min-height:1.6em; }
+  .nav { display:flex; justify-content:space-between; margin-top:12px; }
+  .nav button { flex:0 0 auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>クリップの○×付け</h1>
+  <div class="sub">wake-detect の検出クリップ（比較用）。結果は 1件ごとに保存し、次に開いたときは未判定の最初から始めます。</div>
+  <div id="progress">読み込み中…</div>
+  <div class="bar"><div id="fill"></div></div>
+
+  <div class="card">
+    <dl class="meta">
+      <dt>番号</dt><dd id="pos">-</dd>
+      <dt>ファイル</dt><dd id="clip">-</dd>
+      <dt>検出時刻</dt><dd id="ts">-</dd>
+      <dt>認識結果・スコア</dt><dd id="text">-</dd>
+      <dt>判定</dt><dd id="current">未判定</dd>
+    </dl>
+    <audio id="audio" controls preload="auto"></audio>
+
+    <div class="row">
+      <button class="real" data-label="real">本物<kbd>1</kbd></button>
+      <button class="false" data-label="false">誤爆<kbd>2</kbd></button>
+      <button class="unknown" data-label="unknown">わからない<kbd>3</kbd></button>
+      <button class="unknown" data-label="playback">録音の再生<kbd>7</kbd></button>
+    </div>
+    <div class="row" id="causes">
+      <button data-cause="tv">テレビ<kbd>4</kbd></button>
+      <button data-cause="talk">会話<kbd>5</kbd></button>
+      <button data-cause="noise">物音<kbd>6</kbd></button>
+      <button data-cause="">選ばない<kbd>Enter</kbd></button>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="nav">
+      <button id="prev">← 前</button>
+      <button id="replay">もう一度再生<kbd>Space</kbd></button>
+      <button id="next">次 →</button>
+    </div>
+  </div>
+  <div class="hint">キー: 1 本物 / 2 誤爆（続けて 4 テレビ・5 会話・6 物音・Enter 選ばない）/ 3 わからない / 7 録音の再生 / Space 再生 / ← → 移動</div>
+</main>
+<script>
+const LABEL_JA = { real: "本物", false: "誤爆", unknown: "わからない", playback: "録音の再生" };
+const CAUSE_JA = { tv: "テレビ", talk: "会話", noise: "物音" };
+let clips = [], i = 0, awaitingCause = false;
+const $ = id => document.getElementById(id);
+const audio = $("audio");
+
+function describe(l) {
+  if (!l) return "未判定";
+  return LABEL_JA[l.label] + (l.cause ? `（${CAUSE_JA[l.cause]}）` : "");
+}
+
+function render(autoplay) {
+  const done = clips.filter(c => c.label).length;
+  $("progress").textContent = `判定済み ${done} / ${clips.length}`;
+  $("fill").style.width = clips.length ? `${done / clips.length * 100}%` : "0";
+  if (!clips.length) return;
+  const c = clips[i];
+  $("pos").textContent = `${i + 1} / ${clips.length}`;
+  $("clip").textContent = c.clip;
+  $("ts").textContent = c.ts ? c.ts.replace("T", " ").replace("+09:00", "") : "（events.jsonl に記録なし）";
+  $("text").textContent = c.text || "-";
+  $("current").textContent = describe(c.label);
+  document.querySelectorAll("[data-label]").forEach(b =>
+    b.classList.toggle("sel", !!c.label && c.label.label === b.dataset.label));
+  setCauses(false);
+  audio.src = `/clips/${encodeURIComponent(c.clip)}`;
+  if (autoplay) audio.play().catch(() => {});
+}
+
+function setCauses(show) {
+  awaitingCause = show;
+  $("causes").classList.toggle("show", show);
+  if (show) $("status").textContent = "誤爆の原因を選んでください（4/5/6、または Enter）";
+}
+
+async function save(label, cause) {
+  const c = clips[i];
+  $("status").textContent = "保存中…";
+  try {
+    const r = await fetch("/api/label", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clip: c.clip, label, cause: cause || null }) });
+    if (!r.ok) throw new Error(r.status);
+    c.label = (await r.json()).saved;
+    $("status").textContent = `保存しました: ${c.clip} → ${describe(c.label)}`;
+    if (i < clips.length - 1) { i++; render(true); } else { render(false); $("status").textContent += "（最後のクリップです）"; }
+  } catch (e) {
+    $("status").textContent = `保存に失敗しました（${e.message}）。もう一度選んでください`;
+  }
+}
+
+function choose(label) { if (label === "false") setCauses(true); else save(label, null); }
+
+document.querySelectorAll("[data-label]").forEach(b => b.onclick = () => choose(b.dataset.label));
+document.querySelectorAll("[data-cause]").forEach(b => b.onclick = () => save("false", b.dataset.cause));
+$("prev").onclick = () => { if (i > 0) { i--; render(true); } };
+$("next").onclick = () => { if (i < clips.length - 1) { i++; render(true); } };
+$("replay").onclick = () => { audio.currentTime = 0; audio.play(); };
+
+document.addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (awaitingCause) {
+    const m = { "4": "tv", "5": "talk", "6": "noise", "Enter": "" };
+    if (e.key in m) { e.preventDefault(); save("false", m[e.key]); }
+    else if (e.key === "Escape") { setCauses(false); $("status").textContent = ""; }
+    return;
+  }
+  if (e.key === "1") choose("real");
+  else if (e.key === "2") choose("false");
+  else if (e.key === "3") choose("unknown");
+  else if (e.key === "7") choose("playback");
+  else if (e.key === " ") { e.preventDefault(); $("replay").onclick(); }
+  else if (e.key === "ArrowLeft") $("prev").onclick();
+  else if (e.key === "ArrowRight") $("next").onclick();
+});
+
+(async () => {
+  const r = await fetch("/api/clips");
+  clips = (await r.json()).clips;
+  const first = clips.findIndex(c => !c.label);
+  i = first === -1 ? 0 : first;
+  render(false);
+  if (first === -1 && clips.length) $("status").textContent = "すべて判定済みです。← → で見直せます";
+})();
+</script>
+</body>
+</html>
