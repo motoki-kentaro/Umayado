@@ -127,6 +127,8 @@ pub struct HearConfig {
     pub keep_days: f32,
     /// 保存の合計がこれを超えたら古いものから消す [バイト]。
     pub max_bytes: u64,
+    /// 一時停止の印のファイル名（$XDG_RUNTIME_DIR の中）。ある間は、マイクを離して何も聞かない。空なら使わない。
+    pub pause_switch: String,
 }
 
 impl Default for HearConfig {
@@ -137,6 +139,7 @@ impl Default for HearConfig {
             out_dir: "data/heard".into(),
             keep_days: 7.0,
             max_bytes: 1 << 30,
+            pause_switch: "umayado-pause".into(),
         }
     }
 }

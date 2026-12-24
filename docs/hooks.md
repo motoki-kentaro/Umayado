@@ -19,6 +19,7 @@ run = ["/home/you/bin/my-hook"]
 | `ready` | 聞き始めた |
 | `stopping` | 終わる |
 | `mic_lost` / `mic_back` | マイクが外れた／戻った |
+| `paused` / `resumed` | 一時停止した／一時停止を終えた（[下](#一時停止)） |
 | `audio_lost` | 音を取りこぼした |
 | `heartbeat` | 1分ごと。取りこぼしの数など |
 | `wake` | 名前を聞いた直後 |
@@ -49,6 +50,7 @@ run = ["/home/you/bin/my-hook"]
 | `eventID` | できごとごとの ID（UUIDv7） |
 | `callID` | 同じ呼びかけから出たできごとは、同じ ID（UUIDv7） |
 | `ts` | 時刻（秒まで、時差つき） |
+| `unix_ms` | 同じ時刻を、UNIX 時刻のミリ秒で。`wake` なら、名前と判定した直後 |
 | `name` | 登録した呼び名 |
 | `text` | `transcript` では書き起こした文字。ほかでは呼び名 |
 | `distance` / `threshold` | 登録した声との距離と、しきい値。小さいほど近い |
@@ -90,6 +92,25 @@ run = ["/home/you/bin/my-hook"]
 - 標準出力は64KBまで。標準エラー出力は、厩戸の画面にそのまま出ます
 - 記録は、保存先の `hooks.jsonl` に残ります
 
+## 一時停止
+
+通話中など、名前を聞き取ってほしくない間は、印のファイルを置きます。ほかのプログラムからも同じように止められます。
+
+```sh
+touch "$XDG_RUNTIME_DIR/umayado-pause"                        # 止める
+rm -f "$XDG_RUNTIME_DIR/umayado-pause"                        # 戻す
+date -d '+30 minutes' +%s > "$XDG_RUNTIME_DIR/umayado-pause"  # 30分だけ止める
+```
+
+- 止めている間は、**マイクを離します**。聞き取りも、録音の保存もしません。ほかのプログラムがマイクを使えます
+- 言いかけの一言は捨てます。その呼びかけの `utterance` や `name_only` は来ないので、`wake` で点けた LED などは `paused` でも消してください
+- 止める前に切り出した分の書き起こしとフックは、最後まで動きます
+- 戻したときにマイクを開けなければ、`mic_lost` を知らせ、開けるまで 3 秒ごとに試します
+- 中身が UNIX 時刻（秒）なら、その時刻まで止めます。空やほかの中身なら、消すまで止めます。期限が過ぎた印を `touch` し直したときも、消すまで止めます
+- 印は、機械を再起動すると消えます。`$XDG_RUNTIME_DIR` は、ふつう `/run/user/ユーザー番号` です
+- ファイル名は、設定の `[hear]` の `pause_switch` で変えられます。空にすると、この仕組みを使いません
+- 止まるのは `umayado hear`（常駐）だけです。`listen` などほかのコマンドは止まりません
+
 ## 例1: 呼ばれたらLEDを点ける
 
 ```toml
@@ -100,7 +121,7 @@ run = ["/usr/bin/pinctrl", "set", "17", "op", "dh"]
 
 [[hook]]
 name = "led_off"
-on = ["utterance", "name_only"]
+on = ["utterance", "name_only", "paused"]
 run = ["/usr/bin/pinctrl", "set", "17", "op", "dl"]
 ```
 

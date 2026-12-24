@@ -67,6 +67,7 @@ The settings were also tuned on these recordings, so results for other voices, o
   | Environment | What was checked |
   |---|---|
   | Raspberry Pi 5, Debian 13 based (glibc 2.41) | Works, including listening through a microphone |
+  | Raspberry Pi 4, Debian 13 (trixie) | Reported by a user: listening through a microphone via PipeWire works, at about 23% of one CPU core and 48 MB of memory |
   | Debian 12 / Raspberry Pi OS bookworm (glibc 2.36) | Detection from recordings works in an environment assembled from its packages. **Not checked on a real machine** |
   | x86_64 (Ubuntu 24.04, glibc 2.39) | Build, tests, and detection from a recording. **Not checked with a physical microphone** (capture from a virtual PipeWire microphone works) |
 
@@ -132,6 +133,8 @@ On existing recordings of one speaker, this check wrongly stopped 0 of 46 real c
 
 When it hears the name, cuts out what follows and so on, Umayado can start any program or send an HTTP request.
 Use this for transcription or home control. See [docs/hooks.md](docs/hooks.md) (in Japanese).
+
+To pause listening, for example during a call, create `$XDG_RUNTIME_DIR/umayado-pause`; delete it to resume. While it exists, Umayado releases the microphone and saves nothing.
 
 ### Ideas for hooks
 

@@ -15,7 +15,6 @@ use umayado_audio::capture;
 use umayado_audio::wav::MonoWavWriter;
 use umayado_core::Config;
 use umayado_core::NameDetector;
-use umayado_core::dtw::dtw_cosine_normalized;
 use umayado_core::wake::{Crop, MatchMode, REF_TAIL_S, crop_reference_checked};
 
 use crate::collect::{Recorder, analyze, names_card_by_number, prompt};
@@ -145,23 +144,51 @@ pub fn save(
     }
     std::fs::write(dir.join("enroll.json"), serde_json::to_string_pretty(&en)?)?;
 
-    // 確認: 参照どうしの距離。
+    check_takes(cfg, &dir, &en)?;
+    println!("登録した: {}", dir.display());
+    Ok(())
+}
+
+/// 登録の確認。1 本ずつ、ほかの登録音だけで聞き取れそうかを、待ち受けと同じ比べ方で調べて出す。
+fn check_takes(cfg: &Config, dir: &Path, en: &Enrollment) -> Result<()> {
     let mut plain = cfg.clone();
     plain.wake.use_calibrated = false; // しきい値はこのあと calibrate で決める
-    let (mut det, _, _) = wakeio::build_detector(&plain, &dir)?;
-    let segs = wakeio::reference_segments(cfg, &dir, &en)?;
-    let feats: Vec<_> = segs
-        .iter()
-        .map(|s| det.reference_features(s))
-        .collect::<Result<_, _>>()?;
-    println!("参照どうしの距離（参考。大きくても登録の悪さとは限らない）:");
-    for i in 0..feats.len() {
-        for j in i + 1..feats.len() {
-            let d = dtw_cosine_normalized(&feats[i], &feats[j]).unwrap_or(f64::NAN);
-            println!("  {} と {}: {d:.4}", en.takes[i].style, en.takes[j].style,);
-        }
+    let (mut det, _, _) = wakeio::build_detector(&plain, dir)?;
+    det.set_reset_on_detect(false);
+    let segs = wakeio::reference_segments(cfg, dir, en)?;
+    let rate = cfg.features.sample_rate;
+    let limit = cfg.wake.max_threshold;
+    println!("登録音どうしの近さ（小さいほど近い。目安は {limit} 未満）:");
+    let mut far = false;
+    for (i, t) in en.takes.iter().enumerate() {
+        let mut others = segs.clone();
+        others.remove(i);
+        det.set_references(&others)?;
+        det.reset();
+        let mut x = wakeio::highpassed(cfg, &wakeio::read_mono(&dir.join(&t.file), rate)?)?;
+        // 言い終わってすぐ止めた録音でも、名前の終わりまで比べる。
+        x.extend(std::iter::repeat_n(0.0, rate as usize / 2));
+        let (mut steps, mut events) = (Vec::new(), Vec::new());
+        det.push(&x, &mut steps, &mut events)?;
+        let d = steps.iter().fold(f64::INFINITY, |m, s| m.min(s.distance));
+        let ok = d < limit;
+        far |= !ok;
+        println!(
+            "  {} {}: ほかの {} 本との距離 {d:.3}",
+            if ok { "○" } else { "△" },
+            t.style,
+            others.len()
+        );
     }
-    println!("登録した: {}", dir.display());
+    println!(
+        "  {limit} は、しきい値の上限です。実際のしきい値は、このあと部屋の音から決まり、これより低くなることもあります。"
+    );
+    if far {
+        println!(
+            "  △ の言い方は、ほかの登録音からは聞き取れず、その 1 本だけが頼りです。言い方が違うだけなら、そのままでかまいません。"
+        );
+        println!("  言い間違いや物音に心当たりがあれば、録り直してください。");
+    }
     Ok(())
 }
 

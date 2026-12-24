@@ -83,6 +83,7 @@ name = "default"           # 登録の名前。hear で --name を省いたと�
 out_dir = "data/heard"
 keep_days = 7.0
 max_bytes = 1073741824
+pause_switch = "umayado-pause"  # このファイルが $XDG_RUNTIME_DIR にある間は、マイクを離して何も聞かない（空なら使わない）
 
 [dictation]
 # 書き起こし（試作、初めは無効）。名前のあとの一言を文字にして、transcript としてフックに渡す。docs/dictation.md
