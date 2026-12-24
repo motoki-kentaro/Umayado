@@ -66,10 +66,10 @@ The settings were also tuned on these recordings, so results for other voices, o
   |---|---|
   | Raspberry Pi 5, Debian 13 based (glibc 2.41) | Works, including listening through a microphone |
   | Debian 12 / Raspberry Pi OS bookworm (glibc 2.36) | Detection from recordings works in an environment assembled from its packages. **Not checked on a real machine** |
-  | x86_64 (Ubuntu 24.04, glibc 2.39) | Build, tests, and detection from a recording. **Not checked with a live microphone** |
+  | x86_64 (Ubuntu 24.04, glibc 2.39) | Build, tests, and detection from a recording. **Not checked with a physical microphone** (capture from a virtual PipeWire microphone works) |
 
   Judging from the versions the files ask for, glibc 2.28 or later should work
-- A microphone visible to ALSA
+- A microphone visible to ALSA. For audio that goes through PipeWire, such as a phone used as a microphone, choose "PipeWire Sound Server" in `setup`; it records from the default input (requires `pipewire-alsa`)
 - To build: Rust 1.92 or later, a C linker (such as gcc), pkg-config and the ALSA development files
 - Access to GitHub and crates.io during installation. No network is needed after that
 

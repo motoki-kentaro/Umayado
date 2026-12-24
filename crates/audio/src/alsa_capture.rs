@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use alsa::pcm::{Access, Format, HwParams, PCM};
+use alsa::pcm::{Access, Format, HwParams, IO, PCM};
 use alsa::{Direction, ValueOr};
 use anyhow::{Context, Result, bail};
 use umayado_core::spsc::Producer;
@@ -51,18 +51,14 @@ pub fn start(
     counters: Arc<CaptureCounters>,
     mut producer: Producer<f32>,
 ) -> Result<AlsaCapture> {
-    if format.sample_format != cpal::SampleFormat::I16 {
-        bail!(
-            "ALSA 直接の取り込みは S16 のみ対応（デバイスは {:?}）",
-            format.sample_format
-        );
-    }
+    let alsa_format = alsa_format(format.sample_format)?;
     let pcm = PCM::new(device, Direction::Capture, false)
         .with_context(|| format!("ALSA デバイス {device} を開けない"))?;
     let actual = {
         let hwp = HwParams::any(&pcm)?;
         hwp.set_access(Access::RWInterleaved)?;
-        hwp.set_format(Format::s16())?;
+        hwp.set_format(alsa_format)
+            .context("サンプル形式を設定できない")?;
         hwp.set_channels(format.channels as u32)
             .context("チャンネル数を設定できない")?;
         hwp.set_rate(format.sample_rate, ValueOr::Nearest)
@@ -98,48 +94,26 @@ pub fn start(
     let thread = std::thread::Builder::new()
         .name("alsa-capture".into())
         .spawn(move || {
-            // ループの前に確保する。
-            let mut buf = vec![0i16; period * ch];
-            let mut tmp = [0.0f32; 512];
-            let io = match pcm.io_i16() {
-                Ok(io) => io,
-                Err(_) => {
-                    counters.record_other(5);
-                    return;
+            let (p, n, c) = (&pcm, period * ch, &counters);
+            match alsa_format {
+                Format::S16LE | Format::S16BE => {
+                    read_loop(p, p.io_i16(), n, ch, &stop_t, c, &mut producer, from_i16)
                 }
-            };
-            while !stop_t.load(Ordering::Relaxed) {
-                match io.readi(&mut buf) {
-                    Ok(frames) => {
-                        let data = &buf[..frames * ch];
-                        counters.record_callback(data.len());
-                        for chunk in data.chunks(tmp.len()) {
-                            for (o, &s) in tmp.iter_mut().zip(chunk) {
-                                *o = s as f32 / 32768.0;
-                            }
-                            producer.push(&tmp[..chunk.len()]);
-                        }
-                    }
-                    Err(e) if e.errno() == libc::EPIPE => {
-                        // オーバーラン。時刻を記録して立て直す。
-                        counters.record_xrun();
-                        if pcm.prepare().is_err() {
-                            counters.record_other(3);
-                        }
-                    }
-                    Err(e) if e.errno() == libc::ESTRPIPE => {
-                        if pcm.recover(e.errno(), true).is_err() {
-                            counters.record_other(3);
-                        }
-                    }
-                    Err(e) if e.errno() == libc::ENODEV => {
-                        counters.record_device_lost();
-                        return;
-                    }
-                    Err(_) => counters.record_other(3),
+                Format::S24LE | Format::S24BE => read_loop(
+                    p,
+                    p.io_i32_s24(),
+                    n,
+                    ch,
+                    &stop_t,
+                    c,
+                    &mut producer,
+                    from_i24,
+                ),
+                Format::S32LE | Format::S32BE => {
+                    read_loop(p, p.io_i32(), n, ch, &stop_t, c, &mut producer, from_i32)
                 }
+                _ => read_loop(p, p.io_f32(), n, ch, &stop_t, c, &mut producer, |s| s),
             }
-            let _ = pcm.drop();
         })
         .context("取り込みスレッドを起動できない")?;
 
@@ -148,4 +122,109 @@ pub fn start(
         thread: Some(thread),
         actual,
     })
+}
+
+/// ALSA での呼び方。PipeWire などを通すマイクは F32 になる。
+fn alsa_format(f: cpal::SampleFormat) -> Result<Format> {
+    use cpal::SampleFormat as S;
+    Ok(match f {
+        S::I16 => Format::s16(),
+        S::I24 => Format::s24(),
+        S::I32 => Format::s32(),
+        S::F32 => Format::float(),
+        other => bail!(
+            "ALSA 直接の取り込みは {other:?} に未対応（設定の [capture] に backend = \"cpal\" と書くと、別の経路を使う）"
+        ),
+    })
+}
+
+fn from_i16(s: i16) -> f32 {
+    s as f32 / 32_768.0
+}
+
+/// 4 バイトのうち下位 24 ビットだけが有効。上の 1 バイトは決まっていないので、符号を付け直す。
+fn from_i24(s: i32) -> f32 {
+    ((s << 8) >> 8) as f32 / 8_388_608.0
+}
+
+fn from_i32(s: i32) -> f32 {
+    s as f32 / 2_147_483_648.0
+}
+
+/// 止めるまで読み続ける。`samples` は 1 回に読むサンプル数（全チャンネル合計）。
+#[allow(clippy::too_many_arguments)]
+fn read_loop<T: Copy + Default>(
+    pcm: &PCM,
+    io: alsa::Result<IO<'_, T>>,
+    samples: usize,
+    ch: usize,
+    stop: &AtomicBool,
+    counters: &CaptureCounters,
+    producer: &mut Producer<f32>,
+    to_f32: impl Fn(T) -> f32,
+) {
+    let Ok(io) = io else {
+        counters.record_other(5);
+        return;
+    };
+    // ループの前に確保する。
+    let mut buf = vec![T::default(); samples];
+    let mut tmp = [0.0f32; 512];
+    while !stop.load(Ordering::Relaxed) {
+        match io.readi(&mut buf) {
+            Ok(frames) => {
+                let data = &buf[..frames * ch];
+                counters.record_callback(data.len());
+                for chunk in data.chunks(tmp.len()) {
+                    for (o, &s) in tmp.iter_mut().zip(chunk) {
+                        *o = to_f32(s);
+                    }
+                    producer.push(&tmp[..chunk.len()]);
+                }
+            }
+            Err(e) if e.errno() == libc::EPIPE => {
+                // オーバーラン。時刻を記録して立て直す。
+                counters.record_xrun();
+                if pcm.prepare().is_err() {
+                    counters.record_other(3);
+                }
+            }
+            Err(e) if e.errno() == libc::ESTRPIPE => {
+                if pcm.recover(e.errno(), true).is_err() {
+                    counters.record_other(3);
+                }
+            }
+            Err(e) if e.errno() == libc::ENODEV => {
+                counters.record_device_lost();
+                return;
+            }
+            Err(_) => counters.record_other(3),
+        }
+    }
+    let _ = pcm.drop();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_scale_is_one() {
+        assert_eq!(from_i16(i16::MIN), -1.0);
+        assert_eq!(from_i16(16_384), 0.5);
+        assert_eq!(from_i32(i32::MIN), -1.0);
+        assert_eq!(from_i32(1 << 30), 0.5);
+        assert_eq!(from_i24(1 << 22), 0.5);
+        // 上の 1 バイトが 0 でも、符号で埋まっていても同じ値になる。
+        assert_eq!(from_i24(0x0080_0000), -1.0);
+        assert_eq!(from_i24(-0x0080_0000), -1.0);
+    }
+
+    #[test]
+    fn formats() {
+        use cpal::SampleFormat as S;
+        assert_eq!(alsa_format(S::F32).unwrap(), Format::float());
+        assert_eq!(alsa_format(S::I16).unwrap(), Format::s16());
+        assert!(alsa_format(S::U8).is_err());
+    }
 }

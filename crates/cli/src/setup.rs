@@ -331,24 +331,60 @@ impl Ears<'_> {
     }
 }
 
+/// PipeWire や PulseAudio を通す入口。スマホをマイクにするなど、機械に直接つながっていない音はここから取る。
+const SOUND_SERVERS: [&str; 2] = ["alsa:pipewire", "alsa:pulse"];
+
+/// 選べる入口を、出す順に並べる。直接つながったマイクが先で、PipeWire などは最後に 1 つだけ。
+fn mic_choices(ids: &[&str]) -> Vec<usize> {
+    // 番号の指定は再起動で変わるので出さない。
+    let mut v: Vec<usize> = (0..ids.len())
+        .filter(|&i| ids[i].starts_with("alsa:hw:") && !names_card_by_number(ids[i]))
+        .collect();
+    v.extend(
+        SOUND_SERVERS
+            .iter()
+            .find_map(|s| ids.iter().position(|id| id == s)),
+    );
+    v
+}
+
 fn pick_mic(cfg: &Config, rx: &Receiver<String>, ears: &mut Ears) -> Result<String> {
     if ears.test.is_some() {
         return Ok("alsa:null".into());
     }
     loop {
-        // 直接つながったマイクだけを出す。番号の指定は再起動で変わるので出さない。
-        let list: Vec<_> = capture::list_input_devices()?
-            .into_iter()
-            .filter(|d| d.id.starts_with("alsa:hw:") && !names_card_by_number(&d.id))
-            .collect();
+        let all = capture::list_input_devices()?;
+        let ids: Vec<&str> = all.iter().map(|d| d.id.as_str()).collect();
+        let list: Vec<_> = mic_choices(&ids).into_iter().map(|i| &all[i]).collect();
         if list.is_empty() {
             ask(rx, "  マイクが見つからない。つないだら Enter ")?;
             continue;
         }
+        let server = |id: &str| SOUND_SERVERS.contains(&id);
+        let direct = list.iter().any(|d| !server(&d.id));
+        if !direct {
+            println!("  直接つながったマイクは見つかりません。USB マイクなら、つないでから r。");
+        }
         for (i, d) in list.iter().enumerate() {
             println!("  {}. {}（{}）", i + 1, d.name, d.id);
+            if server(&d.id) {
+                println!(
+                    "     … パソコンの音の設定で「既定の入力」にしてあるマイク。スマホをマイクにしているときなどに使う"
+                );
+            }
         }
-        let a = ask(rx, "  使うマイクの番号（Enter=1） ")?;
+        // 直接つながったマイクがないときは、つなぎ忘れかもしれないので、Enter だけでは決めない。
+        let a = ask(
+            rx,
+            if direct {
+                "  使うマイクの番号（Enter=1 / r=探し直す） "
+            } else {
+                "  使うマイクの番号（r=探し直す） "
+            },
+        )?;
+        if a.eq_ignore_ascii_case("r") || (a.is_empty() && !direct) {
+            continue;
+        }
         let i = if a.is_empty() {
             Some(1)
         } else {
@@ -576,7 +612,7 @@ fn listen_room(cfg: &Config, rx: &Receiver<String>, ears: &mut Ears, minutes: u3
 fn decide_threshold(cfg: &Config, rx: &Receiver<String>, dir: &Path) -> Result<()> {
     let wavs = segments()?;
     let rate = cfg.features.sample_rate;
-    println!("  調べています（数分かかることがあります）…");
+    println!("  調べています（数分、低消費電力の機械では 10 分以上かかることがあります）…");
     let all = calibrate::scan(cfg, dir, &wavs)?;
     let mut spans: Vec<(String, f64, f64)> = Vec::new();
     let mut found = calibrate::without(cfg, &all, &wavs, &spans);
@@ -838,6 +874,22 @@ mod tests {
         b.collect = a.collect.clone(); // 開発者用の録音の設定だけは別
         assert_eq!(a, b);
         assert!(a.hook.is_empty());
+    }
+
+    #[test]
+    fn mic_choices_put_direct_mics_first() {
+        let ids = [
+            "alsa:null",
+            "alsa:pipewire",
+            "alsa:pulse",
+            "alsa:default",
+            "alsa:hw:CARD=2,DEV=0",
+            "alsa:hw:CARD=UACDemoV10,DEV=0",
+            "alsa:plughw:CARD=UACDemoV10,DEV=0",
+        ];
+        assert_eq!(mic_choices(&ids), [5, 1]);
+        assert_eq!(mic_choices(&ids[2..4]), [0]);
+        assert!(mic_choices(&["alsa:null", "alsa:default"]).is_empty());
     }
 
     #[test]
