@@ -28,7 +28,7 @@ The aim is to pick out only the words meant for it from all the voices and sound
 cut out and save what you say next, and pass it to any program through hooks.
 It does not interpret speech. That is up to the program you pass it to.
 Turning the phrase into text on the device is **experimental**, off by default, and installed only if you ask for it ([docs/dictation.md](docs/dictation.md), in Japanese).
-In a test with the TV on, 16 of 23 phrases came out fully correct. One of the 23 may have been misread by the speaker (16 of 22 without it). It has not been checked on another day, with other speakers or microphones, or on machines other than the Raspberry Pi 5.
+In a test with the TV on, 16 of 23 phrases came out fully correct. One of the 23 may have been misread by the speaker (16 of 22 without it). On another day, short commands such as "turn on the light" were read correctly in 14 of 16 recordings with the TV off, and 1 of 4 with it on. It has not been checked with other speakers or microphones, or on machines other than the Raspberry Pi 5.
 
 You register your own voice. How often it reacts to people who are not registered has not been measured.
 The setup prompts and command output are in Japanese.
@@ -45,20 +45,27 @@ The worst failure is a switch flipping by itself because of something said on TV
 
 ## Goals and status
 
-| | Goal | Status (2026-12-24) |
+| | Goal | Status (2026-12-25) |
 |---|---|---|
 | False triggers | 0 in 24 hours with the TV on | Not measured |
-| Missed calls | At most 1 in 10 (registered speaker, TV muted) | Not measured on recordings from another day |
+| Missed calls | At most 1 in 10 (registered speaker, TV muted) | **Not met.** 2 of 12 calls missed on recordings from another day (TV off) |
 | Response | Within 300 ms from the end of the name to detection | **Not met.** Median 0.52 s, maximum 0.79 s in the previous version. Not measured in the current version |
 
 The voice tests used one speaker, the developer, and a different name the developer had chosen (*ōi* plus a four-mora name).
-The settings were also tuned on these recordings, so results for other voices, other names or other days are unknown.
+The following results come from recordings that were also used to tune the settings.
 
 - The name followed by a command: 5 of 5 were cut out. The name alone: 10 of 10 were discarded
 - *Ōi* followed by similar-sounding words: 1 of 5 triggered by mistake
 - The name or similar words without *ōi*: 7 of 31 triggered
 - From the end of speech to deciding that it ended: 0.75–0.80 s
 - Uses about 10% of one CPU core and about 43 MB of memory on a Raspberry Pi 5
+
+On recordings from another day (2026-12-25), not used for tuning and scored once:
+
+- 13 of 15 calls were detected (10 of 12 with the TV off, 3 of 3 with it on)
+- None of 5 phrases that were not calls, such as similar-sounding words, triggered it
+
+Results for other voices and other names are unknown.
 
 ## Requirements
 
