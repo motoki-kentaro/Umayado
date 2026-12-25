@@ -70,6 +70,18 @@ Results for other voices and other names are unknown.
 ## Requirements
 
 - Linux on 64-bit ARM (aarch64) or x86_64, with glibc (musl systems such as Alpine do not work)
+- For a Raspberry Pi, model 4 or later is recommended
+
+  | Model | Status |
+  |---|---|
+  | Raspberry Pi 4, 5 | Recommended |
+  | Raspberry Pi 3 | Not checked |
+  | Raspberry Pi Zero family (including Zero 2 W) | **Not supported** |
+
+  On-device transcription (experimental) uses up to about 840 MB of memory together with the listener (measured on a Raspberry Pi 5). That does not fit in the 512 MB of a Zero 2 W,
+  and leaves little room on 1 GB models. Listening for the name alone takes about 43–48 MB, but it has not been tried on the Zero family and there are no plans to support it
+
+  Environments checked:
 
   | Environment | What was checked |
   |---|---|
