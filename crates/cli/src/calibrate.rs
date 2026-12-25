@@ -318,11 +318,9 @@ pub fn save(cfg: &Config, enroll: &Path, found: &[Near], exclude: &[String]) -> 
         minutes: minutes(cfg, found),
         created: localtime::iso(SystemTime::now()),
         excluded: exclude.to_vec(),
+        aging: false,
     });
-    let p = enroll.join("enroll.json");
-    let tmp = enroll.join("enroll.json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&en)?)?;
-    std::fs::rename(&tmp, &p)?;
+    wakeio::save_enrollment(enroll, &en)?;
     println!(
         "しきい値 {threshold:.5}（最小距離 {min:.5} × {FACTOR}{}）を {} に書いた",
         if threshold < min * FACTOR {
@@ -330,7 +328,7 @@ pub fn save(cfg: &Config, enroll: &Path, found: &[Near], exclude: &[String]) -> 
         } else {
             ""
         },
-        p.display()
+        enroll.join("enroll.json").display()
     );
     Ok(threshold)
 }

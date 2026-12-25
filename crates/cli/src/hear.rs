@@ -29,6 +29,7 @@ use umayado_core::utterance::Outcome;
 use umayado_core::wake::{Event, EventKind, Step};
 use umayado_core::{Config, HighPass, History, NameDetector, UtteranceCutter, spsc};
 
+use crate::aging::{Aging, SoundMeter};
 use crate::collect::names_card_by_number;
 use crate::hooks::Hooks;
 use crate::{dictation, listen, localtime, wakeio};
@@ -77,6 +78,9 @@ pub struct Hearing {
     deaf: bool,
     /// 切り出し中の呼びかけ（距離、参照の番号）。
     current: Option<(f64, usize)>,
+    /// 声や物音のあった時間 [分]。慣らしのため。
+    meter: SoundMeter,
+    sound_minutes: u32,
     hp_buf: Vec<f32>,
     steps: Vec<Step>,
     events: Vec<Event>,
@@ -104,6 +108,8 @@ impl Hearing {
                 rate: rate as u64,
                 deaf: false,
                 current: None,
+                meter: SoundMeter::new(rate),
+                sound_minutes: 0,
                 hp_buf: Vec::new(),
                 steps: Vec::new(),
                 events: Vec::new(),
@@ -120,6 +126,15 @@ impl Hearing {
 
     pub fn threshold(&self) -> f64 {
         self.det.config().threshold
+    }
+
+    pub fn set_threshold(&mut self, t: f64) {
+        self.det.set_threshold(t);
+    }
+
+    /// 前に聞いてから、声や物音のあった時間 [分]。
+    fn take_sound_minutes(&mut self) -> u32 {
+        std::mem::take(&mut self.sound_minutes)
     }
 
     /// 入力の先頭からのサンプル数。
@@ -139,6 +154,10 @@ impl Hearing {
             self.history.push(x);
             self.hp_buf.clear();
             self.hp.process_into(x, &mut self.hp_buf);
+            // 呼びかけの途中や、自分が鳴らした音かもしれない間は、部屋の音に数えない。
+            if !self.cutter.is_active() && !self.deaf {
+                self.sound_minutes += self.meter.push(&self.hp_buf);
+            }
             self.cutter.push(&self.hp_buf, &mut self.outs);
             self.collect(out)?;
             self.det
@@ -224,6 +243,9 @@ struct Writer<'a> {
     used: VecDeque<String>,
     /// WAV から聞き取った分もフックに知らせるか（試験用）。
     wav_hooks: bool,
+    /// マイクから聞くときの、慣らし。
+    aging: Option<Aging>,
+    started: Instant,
 }
 
 fn absolute(p: &Path) -> String {
@@ -295,6 +317,9 @@ impl Writer<'_> {
         let (d, th) = (f.distance, self.threshold);
         let Some(x) = &f.near else {
             println!("{hms} 聞こえた（距離 {d:.3}、しきい値 {th:.3}）");
+            if let Some(a) = &mut self.aging {
+                a.heard(self.started.elapsed().as_secs_f64());
+            }
             self.call = wakeio::uuid_v7(t)?;
             self.speaking = false;
             let body = json!({"callID": self.call, "distance": d, "conf": confidence(d, th)});
@@ -303,6 +328,9 @@ impl Writer<'_> {
         };
         let name = self.clip_name(t, "-c");
         let path = self.save(&name, x)?;
+        if let Some(a) = &mut self.aging {
+            a.near(self.started.elapsed().as_secs_f64(), &name, d);
+        }
         println!("{hms} 惜しい（距離 {d:.3}、しきい値 {th:.3}）。反応はしない");
         self.append(
             "near.jsonl",
@@ -390,6 +418,23 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// 慣らしを進める。しきい値が変わったら、耳を止めずに合わせる。
+    fn age(&mut self, hearing: &mut Hearing) {
+        let minutes = hearing.take_sound_minutes();
+        let Some(a) = &mut self.aging else {
+            return;
+        };
+        let now = self.started.elapsed().as_secs_f64();
+        match a.update(self.cfg, now, minutes, self.threshold) {
+            Ok(Some(t)) => {
+                hearing.set_threshold(t);
+                self.threshold = t;
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("警告: 慣らしの記録に失敗: {e:#}"),
+        }
+    }
+
     fn prune(&self) {
         let h = &self.cfg.hear;
         if let Err(e) = listen::prune(&self.out_dir, h.keep_days, h.max_bytes) {
@@ -437,13 +482,21 @@ pub fn run(cfg: &Config, a: Args) -> Result<()> {
         call: String::new(),
         speaking: false,
         wav_hooks: a.wav_hooks,
+        aging: None,
+        started: Instant::now(),
         threshold: hearing.threshold(),
         en,
         used: VecDeque::new(),
     };
     w.prune();
     match a.device {
-        Some(d) => from_mic(cfg, d, a.enroll, a.seconds, &mut hearing, &mut w),
+        Some(d) => {
+            w.aging = Aging::load(cfg, a.enroll, &w.out_dir, &w.en)?;
+            if let Some(g) = &w.aging {
+                println!("{}", g.describe());
+            }
+            from_mic(cfg, d, a.enroll, a.seconds, &mut hearing, &mut w)
+        }
         None => {
             for p in a.from_wav {
                 let (mut h, _) = Hearing::new(cfg, a.enroll)?;
@@ -665,6 +718,7 @@ fn from_mic(
         let now = SystemTime::now();
         if last_poll.elapsed() >= Duration::from_secs(1) {
             last_poll = Instant::now();
+            w.age(hearing);
             w.hooks.poll_switches(now, false);
             let t = totals(past, hearing, &mic);
             if t.1 + t.2 > told {

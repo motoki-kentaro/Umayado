@@ -46,6 +46,7 @@ candidate_threshold = 0.103  # これ未満の惜しい音は「候補」とし�
 match_mode = "reflen"          # 窓の末尾から、登録音と同じ長さだけを比べる（速い案）
 use_calibrated = true          # しきい値は登録ごとに calibrate で決めたものを使う（上の threshold は使わない）
 max_threshold = 0.093          # calibrate が決めるしきい値の上限（静かな部屋で緩くなりすぎないように。仮の値）
+provisional_threshold = 0.07   # 慣らしが終わるまで使う、厳しめの仮のしきい値（setup のすぐあと。仮の値）
 buffer_s = 2.0               # バッファ [秒]
 slide_s = 0.25               # ずらし幅 [秒]
 normalize = true             # バッファと参照の音量をそろえる

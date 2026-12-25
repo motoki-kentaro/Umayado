@@ -22,7 +22,8 @@ use crate::calibrate::Scanner;
 use crate::collect::{Recorder, analyze, names_card_by_number};
 use crate::enroll::{self, Ear};
 use crate::hear::Hearing;
-use crate::{calibrate, localtime, wakeio};
+use crate::wakeio::write_atomic;
+use crate::{aging, calibrate, localtime, wakeio};
 
 const NAME: &str = "default";
 const CONFIG: &str = "umayado.toml";
@@ -121,13 +122,6 @@ impl State {
     }
 }
 
-fn write_atomic(path: &Path, text: &str) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text).with_context(|| format!("{} を書けない", tmp.display()))?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
-}
-
 /// 質問する。q なら中断。
 fn ask(rx: &Receiver<String>, msg: &str) -> Result<String> {
     print!("{msg}");
@@ -148,10 +142,10 @@ fn yes(rx: &Receiver<String>, msg: &str) -> Result<bool> {
 pub fn run(
     home: Option<&Path>,
     redo: Option<Step>,
-    minutes: u32,
+    minutes: Option<u32>,
     test_wavs: Option<&Path>,
 ) -> Result<()> {
-    if minutes == 0 {
+    if minutes == Some(0) {
         bail!("--minutes は 1 以上");
     }
     let home = match home {
@@ -236,14 +230,21 @@ pub fn run(
     }
     println!("  ✓ 登録済み");
 
-    println!("\n[4/6] 部屋の音からしきい値を決める");
+    println!("\n[4/6] しきい値（どこまで似ていたら反応するか）");
     if !st.calibrated {
-        let scanner = listen_room(&cfg, &rx, &mut ears, minutes, &dir)?;
-        decide_threshold(&cfg, &rx, &dir, scanner)?;
+        // 録りかけの部屋の音があれば、その続き。
+        let listen = minutes.is_some() || redo == Some(Step::Calibrate) || !segments()?.is_empty();
+        if !listen {
+            start_now(&cfg, &dir)?;
+        } else {
+            let minutes = minutes.unwrap_or(calibrate::MIN_MINUTES as u32);
+            let scanner = listen_room(&cfg, &rx, &mut ears, minutes, &dir)?;
+            decide_threshold(&cfg, &rx, &dir, scanner)?;
+        }
         st.calibrated = true;
         st.save()?;
     }
-    println!("  ✓ しきい値は決定済み");
+    println!("  ✓ 決定済み");
 
     println!("\n[5/6] 試しに呼ぶ");
     if !st.tried {
@@ -549,6 +550,24 @@ fn segments() -> Result<Vec<PathBuf>> {
     Ok(v)
 }
 
+/// 部屋の音を待たずに、厳しめの仮のしきい値で使い始める。
+fn start_now(cfg: &Config, dir: &Path) -> Result<()> {
+    let t = aging::begin(cfg, dir)?;
+    println!("  厳しめの仮のしきい値（{t:.3}）で、すぐ使い始めます。");
+    println!(
+        "  使いながら、声や物音のある時間が {} 分たまったら、この部屋に合わせて一度だけ決め直します（慣らし）。",
+        calibrate::MIN_MINUTES
+    );
+    println!(
+        "  それまでは、聞き逃しが多めです。反応しなければ、10 秒以内にもう一度呼んでください。"
+    );
+    println!(
+        "  先に部屋の音を {} 分聞かせて決めるなら、あとで setup --redo calibrate。",
+        calibrate::MIN_MINUTES
+    );
+    Ok(())
+}
+
 /// 部屋の音を録りながら、録り終えた分から順に、裏で計算を進める。待ち受けと同じ計算なので、録音に追いつく。
 fn listen_room(
     cfg: &Config,
@@ -682,6 +701,9 @@ fn try_out(
 ) -> Result<()> {
     let rate = cfg.features.sample_rate;
     let mut ear = ears.open("try")?;
+    let aging = wakeio::load_enrollment(dir)?
+        .calibrated
+        .is_some_and(|c| c.aging);
     loop {
         println!(
             "  いつもの場所から「{phrase}、照明点けて」と 3 回呼びます（まだ何も動きません）。"
@@ -730,6 +752,11 @@ fn try_out(
         println!("  3 回中 {ok} 回、最後まで聞き取れた。");
         if ok == 3 {
             return Ok(());
+        }
+        if aging && ok > 0 {
+            println!(
+                "  今は厳しめの仮のしきい値なので、届かないことがあります。続けて呼び直せば大丈夫です。"
+            );
         }
         println!("  何度も届かないときは、q で中断し、setup --redo enroll で録り直してください。");
         println!("  部屋の音に本物の呼びかけが混ざっていたなら、--redo calibrate です。");
