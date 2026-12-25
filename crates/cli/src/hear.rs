@@ -25,7 +25,7 @@ use umayado_audio::Conditioner;
 use umayado_audio::capture::{self, Backend, BufferRequest};
 use umayado_audio::wav::MonoWavWriter;
 use umayado_core::config::CaptureBackend;
-use umayado_core::utterance::Outcome;
+use umayado_core::utterance::{Outcome, UtteranceConfig};
 use umayado_core::wake::{Event, EventKind, Step};
 use umayado_core::{Config, HighPass, History, NameDetector, UtteranceCutter, spsc};
 
@@ -53,6 +53,8 @@ pub struct Result1 {
     pub outcome: Outcome,
     pub distance: f64,
     pub ref_index: usize,
+    /// 登録した声との大きさの差 [dB]。
+    pub level_db: f64,
     /// 続きがあれば、名前から言い終わりまでの生の音。なければ、名前の前後の音（あとで耳で確かめる用）。
     pub audio: Vec<f32>,
 }
@@ -63,6 +65,10 @@ pub struct Found {
     pub distance: f64,
     /// 惜しいときの、その区間の生の音。名前を聞いたときは None。
     pub near: Option<Vec<f32>>,
+    /// 登録した声との大きさの差 [dB]。
+    pub level_db: f64,
+    /// しきい値には届いたが、小さすぎるので反応しなかった。
+    pub quiet: bool,
 }
 
 /// 名前検出と切り出しをつないだもの。
@@ -75,8 +81,8 @@ pub struct Hearing {
     rate: u64,
     /// 自分が鳴らした音かもしれない間。名前に反応しない。
     deaf: bool,
-    /// 切り出し中の呼びかけ（距離、参照の番号）。
-    current: Option<(f64, usize)>,
+    /// 切り出し中の呼びかけ（距離、参照の番号、大きさの差）。
+    current: Option<(f64, usize, f64)>,
     hp_buf: Vec<f32>,
     steps: Vec<Step>,
     events: Vec<Event>,
@@ -85,13 +91,29 @@ pub struct Hearing {
 
 impl Hearing {
     pub fn new(cfg: &Config, enroll: &Path) -> Result<(Self, wakeio::Enrollment)> {
-        let (det, en, _) = wakeio::build_detector(cfg, enroll)?;
+        let h = &cfg.hear;
+        for (k, v) in [
+            ("wake_below_enroll_db", h.wake_below_enroll_db),
+            ("end_below_name_db", h.end_below_name_db),
+            ("start_below_name_db", h.start_below_name_db),
+        ] {
+            if !(0.0..=60.0).contains(&v) {
+                bail!("設定の hear.{k} は 0〜60（0 で切）: {v}");
+            }
+        }
+        let (mut det, en, _) = wakeio::build_detector(cfg, enroll)?;
+        det.set_quiet_below(h.wake_below_enroll_db as f64);
+        let utterance = UtteranceConfig {
+            end_below_name_db: h.end_below_name_db,
+            start_below_name_db: h.start_below_name_db,
+            ..cfg.utterance.clone()
+        };
         let rate = cfg.features.sample_rate;
         let ref_len: Vec<u64> = wakeio::reference_segments(cfg, enroll, &en)?
             .iter()
             .map(|s| s.len() as u64)
             .collect();
-        let cutter = UtteranceCutter::new(cfg.utterance.clone(), rate);
+        let cutter = UtteranceCutter::new(utterance, rate);
         let longest = ref_len.iter().max().copied().unwrap_or(0) as usize;
         let cap = (cutter.history_s() as f64 * rate as f64) as usize + longest + rate as usize;
         Ok((
@@ -153,6 +175,8 @@ impl Hearing {
                     at: ev.decided_at,
                     distance: ev.distance,
                     near: None,
+                    level_db: ev.level_db,
+                    quiet: ev.quiet,
                 };
                 if ev.kind != EventKind::Detection {
                     let mut x = Vec::new();
@@ -163,7 +187,7 @@ impl Hearing {
                     continue;
                 }
                 found.push(f);
-                self.current = Some((ev.distance, ev.ref_index));
+                self.current = Some((ev.distance, ev.ref_index, ev.level_db));
                 self.cutter
                     .begin(ev.decided_at, self.ref_len[ev.ref_index], &mut self.outs);
                 self.collect(out)?;
@@ -175,7 +199,8 @@ impl Hearing {
 
     fn collect(&mut self, out: &mut Vec<Result1>) -> Result<()> {
         for o in self.outs.drain(..) {
-            let (distance, ref_index) = self.current.take().context("呼びかけの記録がない")?;
+            let (distance, ref_index, level_db) =
+                self.current.take().context("呼びかけの記録がない")?;
             let mut audio = Vec::new();
             let (start, end) = match o {
                 Outcome::Speech { start, end, .. } => (start, end),
@@ -197,6 +222,7 @@ impl Hearing {
                 outcome: o,
                 distance,
                 ref_index,
+                level_db,
                 audio,
             });
         }
@@ -303,17 +329,26 @@ impl Writer<'_> {
         };
         let name = self.clip_name(t, "-c");
         let path = self.save(&name, x)?;
-        println!("{hms} 惜しい（距離 {d:.3}、しきい値 {th:.3}）。反応はしない");
+        let level = (f.level_db * 10.0).round() / 10.0;
+        if f.quiet {
+            println!(
+                "{hms} 音が小さいので反応しない（距離 {d:.3}、しきい値 {th:.3}、登録した声より {level:+.1}dB）"
+            );
+        } else {
+            println!("{hms} 惜しい（距離 {d:.3}、しきい値 {th:.3}）。反応はしない");
+        }
         self.append(
             "near.jsonl",
             &json!({
                 "ts": localtime::iso(t), "distance": d, "threshold": th, "clip": name,
+                "level_db": level, "quiet": f.quiet,
                 "source": source, "at_s": f.at as f64 / self.cfg.features.sample_rate as f64,
             }),
         )?;
         let body = json!({
             "callID": wakeio::uuid_v7(t)?, "distance": d, "conf": confidence(d, th),
             "clip": name, "path": absolute(&path), "length_s": seconds(x.len(), self.cfg),
+            "level_db": level, "quiet": f.quiet,
         });
         self.fire("near", t, source, body);
         Ok(())
@@ -329,6 +364,7 @@ impl Writer<'_> {
             "conf": (conf * 1000.0).round() / 1000.0,
             "distance": r.distance,
             "threshold": self.threshold,
+            "level_db": (r.level_db * 10.0).round() / 10.0,
             "ref": self.en.takes[r.ref_index].style,
             "phrase": self.en.phrase,
             "source": source,
