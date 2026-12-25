@@ -47,7 +47,7 @@ The worst failure is a switch flipping by itself because of something said on TV
 
 | | Goal | Status (2026-12-25) |
 |---|---|---|
-| False triggers | 0 in 24 hours with the TV on | Not measured |
+| False triggers | 0 in 24 hours with the TV on | **Being measured.** 3 false detections of the name in about 15 hours. All 3 were stopped by a second check that looks for the name in the transcribed text ([docs/hooks.md](docs/hooks.md), in Japanese; only when transcription is used), so nothing was sent. Without that check, they go through |
 | Missed calls | At most 1 in 10 (registered speaker, TV muted) | **Not met.** 2 of 12 calls missed on recordings from another day (TV off) |
 | Response | Within 300 ms from the end of the name to detection | **Not met.** Median 0.52 s, maximum 0.79 s in the previous version. Not measured in the current version |
 
