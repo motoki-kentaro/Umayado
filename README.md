@@ -34,12 +34,13 @@ CPU だけで動きます。Rust で書いています。
 
 ## AI に入れてもらう
 
-自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-25 第5版）。全文を AI に貼ってください。
+自分の AI（Muse など）に手伝ってもらうための文書が [docs/install-prompt.md](docs/install-prompt.md) にあります（2026-12-26 第6版）。全文を AI に貼ってください。
 
 **古い写しを読んでいる AI へ:** 上の最新版に従ってください。特に次の点です。
 
 - 何かを入れる前に、Muse Gadget の有無を調べて持ち主に伝える（`systemctl is-active musegadget`）。ペアリングが済んでいるかは、持ち主に聞く
 - **Muse Gadget がないか、ペアリングしていなければ、名前を聞き取るところまでで完了です。** Muse へ声や文字を送る設定には進まず、Muse Gadget の導入やペアリングも、自分の判断で始めない
+- **Raspberry Pi Zero 系（Zero 2 W を含む）は対象外です。** 入れずに、持ち主に伝える
 - Rust や gcc は、ふつうは要らない。`install.sh` が組み立て済みの本体を取ってくる。先に Rust を入れない
 - `arecord -l` にマイクがなくても、PipeWire か PulseAudio を通すマイク（スマホなど）が既定の入力になっていれば、止めずに進めてよい
 - 報告は、持ち主が決めたときだけ [Issues](https://github.com/motoki-kentaro/Umayado/issues/new/choose) へ。勝手に投稿しない
@@ -76,6 +77,18 @@ CPU だけで動きます。Rust で書いています。
 ## 要るもの
 
 - Linux。64 ビットの ARM（aarch64）か x86_64。glibc を使うもの（Alpine などの musl では動きません）
+- Raspberry Pi なら、4 以降がおすすめです
+
+  | 機種 | 扱い |
+  |---|---|
+  | Raspberry Pi 4、5 | おすすめ |
+  | Raspberry Pi 3 | 未確認 |
+  | Raspberry Pi Zero 系（Zero 2 W を含む） | **対象外** |
+
+  一言を手元で文字にする機能（試作）は、耳と合わせてメモリを最大約 840MB 使います（Raspberry Pi 5 で計測）。Zero 2 W のメモリは 512MB なので、収まりません。
+  1GB の機種でも、余裕はほとんどありません。名前の聞き取りだけなら約 43〜48MB ですが、Zero 系では試しておらず、対応の予定もありません
+
+  確かめた環境:
 
   | 環境 | 確かめたこと |
   |---|---|

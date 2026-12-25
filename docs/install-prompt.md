@@ -1,8 +1,8 @@
 【自分のAIを、好きな名前で呼べるようにするプロンプト】
-版: 2026-12-25 第5版
+版: 2026-12-26 第6版
 「おーい○○、電気つけて」と声で呼べるようにします。
 使うのは Umayado（厩戸）という無料のソフトです（試作版、MITライセンス）。
-Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
+Raspberry Pi 4 以降などの64ビット Linux 機と、マイクが要ります（Raspberry Pi Zero 系は対象外）。
 声を Muse に届けるには、その機械で Muse Gadget も動いている必要があります（なければ、名前を聞き取るところまで）。
 この下を全部、自分のAIに貼ってください。入れる前に、AIが内容を説明して確認します。
 
@@ -10,7 +10,7 @@ Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
 
 # 依頼: Umayado（厩戸）を私の Linux 機に入れて、あなたを名前で呼べるようにして
 
-この文書の版: 2026-12-25 第5版。最新版は配布元の docs/install-prompt.md にあります。
+この文書の版: 2026-12-26 第6版。最新版は配布元の docs/install-prompt.md にあります。
 
 あなたは私のAIアシスタントです。私の Raspberry Pi か Linux PC に、名前を聞き取るソフト「Umayado」を入れる手伝いをしてください。
 
@@ -43,6 +43,7 @@ Raspberry Pi 5 などの64ビット Linux 機と、マイクが要ります。
 
 ```sh
 uname -sm; getconf LONG_BIT; getconf GNU_LIBC_VERSION
+tr -d '\0' < /proc/device-tree/model; echo    # Raspberry Pi の機種名（PC では出ない）
 arecord -l
 arecord -L | grep -xE 'pipewire|pulse'; wpctl status
 systemctl list-units --type=service --state=running | grep -iE 'wake|voice|muse'
@@ -52,6 +53,7 @@ free -h; df -h ~
 ```
 
 - 必要: 64ビットの Linux（aarch64 か x86_64）、glibc 2.28 以上の見込み、マイク
+- Raspberry Pi なら 4 以降がおすすめ。3 は未確認。**Zero 系（Zero 2 W を含む）は対象外なので、入れずに、そこで止めて私に伝える**
 - Rust や gcc は、ふつうは要らない。install.sh が組み立て済みの本体を取ってくる
 - マイクは、次のどちらかがあればよい。どちらもなければ、そこで止めて私に伝える
   - `arecord -l` に出る、直接つながったマイク
@@ -119,7 +121,7 @@ journalctl --user -u umayado -n 30 --no-pager
 先に、声と文字のどちらで届けるかを私に聞いてください。迷ったら声を勧めてください。
 
 - 声（おすすめ）: 録音をそのまま送る
-- 文字（試作）: 手元で文字にして、文字だけを送る。声は外へ出ないが、聞き間違いがある（作者の試験で、一言が全部合ったのは23文中16文）。モデル約290MBと読みの辞書約260MBを置き、メモリを約800MB余分に使う。Raspberry Pi 5 以外の機械では未確認
+- 文字（試作）: 手元で文字にして、文字だけを送る。声は外へ出ないが、聞き間違いがある（作者の試験で、一言が全部合ったのは23文中16文）。モデル約290MBと読みの辞書約260MBを置き、メモリを約800MB余分に使う（1GBの機種では余裕がほとんどない）。Raspberry Pi 5 以外の機械では未確認
 
 次を私に説明し、はっきり「送っていい」と言われたときだけ進めてください。
 
