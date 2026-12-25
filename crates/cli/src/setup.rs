@@ -18,6 +18,7 @@ use umayado_audio::wav::MonoWavWriter;
 use umayado_core::Config;
 use umayado_core::utterance::Outcome;
 
+use crate::calibrate::Scanner;
 use crate::collect::{Recorder, analyze, names_card_by_number};
 use crate::enroll::{self, Ear};
 use crate::hear::Hearing;
@@ -237,8 +238,8 @@ pub fn run(
 
     println!("\n[4/6] 部屋の音からしきい値を決める");
     if !st.calibrated {
-        listen_room(&cfg, &rx, &mut ears, minutes)?;
-        decide_threshold(&cfg, &rx, &dir)?;
+        let scanner = listen_room(&cfg, &rx, &mut ears, minutes, &dir)?;
+        decide_threshold(&cfg, &rx, &dir, scanner)?;
         st.calibrated = true;
         st.save()?;
     }
@@ -548,13 +549,24 @@ fn segments() -> Result<Vec<PathBuf>> {
     Ok(v)
 }
 
-fn listen_room(cfg: &Config, rx: &Receiver<String>, ears: &mut Ears, minutes: u32) -> Result<()> {
+/// 部屋の音を録りながら、録り終えた分から順に、裏で計算を進める。待ち受けと同じ計算なので、録音に追いつく。
+fn listen_room(
+    cfg: &Config,
+    rx: &Receiver<String>,
+    ears: &mut Ears,
+    minutes: u32,
+    dir: &Path,
+) -> Result<Scanner> {
     let rate = cfg.features.sample_rate;
     std::fs::create_dir_all(AMBIENT)?;
     let need = minutes as usize;
-    let mut have = segments()?.len();
+    let scanner = Scanner::start(cfg, dir);
+    let before = segments()?;
+    let mut have = before.len();
+    // 前に録った分も、始めから計算し直す。
+    before.into_iter().for_each(|p| scanner.push(p));
     if have >= need {
-        return Ok(());
+        return Ok(scanner);
     }
     println!("  普段の部屋の音を {need} 分聞いて、反応してはいけない音を調べます。");
     println!(
@@ -597,6 +609,7 @@ fn listen_room(cfg: &Config, rx: &Receiver<String>, ears: &mut Ears, minutes: u3
         w.write(&x)?;
         w.finalize()?;
         std::fs::rename(&tmp, &p)?;
+        scanner.push(p);
         have += 1;
         println!("  {have}/{need} 分");
     }
@@ -606,14 +619,18 @@ fn listen_room(cfg: &Config, rx: &Receiver<String>, ears: &mut Ears, minutes: u3
             println!("  取りこぼし: xrun {xr} 回、オーバーラン {ov} 回");
         }
     }
-    Ok(())
+    Ok(scanner)
 }
 
-fn decide_threshold(cfg: &Config, rx: &Receiver<String>, dir: &Path) -> Result<()> {
-    let wavs = segments()?;
+fn decide_threshold(
+    cfg: &Config,
+    rx: &Receiver<String>,
+    dir: &Path,
+    scanner: Scanner,
+) -> Result<()> {
     let rate = cfg.features.sample_rate;
-    println!("  調べています（数分、低消費電力の機械では 10 分以上かかることがあります）…");
-    let all = calibrate::scan(cfg, dir, &wavs)?;
+    println!("  残りを計算しています（ほとんどは、録りながら済ませてあります）…");
+    let (wavs, all) = scanner.finish()?;
     let mut spans: Vec<(String, f64, f64)> = Vec::new();
     let mut found = calibrate::without(cfg, &all, &wavs, &spans);
     // 上限より低くなるときだけ聞く。本物の呼びかけが混ざっていたら、除いて決め直す。
