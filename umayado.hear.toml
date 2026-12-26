@@ -89,7 +89,7 @@ pause_switch = "umayado-pause"  # このファイルが $XDG_RUNTIME_DIR にあ�
 # 大きさの線。どれも絶対値ではなく差 [dB]。0 で切。決め方と戻し方は docs/tuning.md、手持ちの録音での見積もりは umayado levels
 wake_below_enroll_db = 0.0      # 登録した声より、これ以上小さい音には反応しない（遠くのテレビ）。試すなら 10
 end_below_name_db = 0.0         # 今呼んだ声より、これ以上小さい音では、言い終わりを延ばさない（後ろのテレビ）。試すなら 14
-start_below_name_db = 0.0       # 今呼んだ声より、これ以上小さい音だけでは、続きが始まったとみなさない（名前だけ呼んだとき）。試すなら 10
+start_below_name_db = 0.0       # 今呼んだ声より、これ以上小さい音だけでは、続きが始まったとみなさない（名前だけ呼んだとき）。勧めない: 短い命令を一息で言うと落ちることがある
 
 [dictation]
 # 書き起こし（試作、初めは無効）。名前のあとの一言を文字にして、transcript としてフックに渡す。docs/dictation.md
