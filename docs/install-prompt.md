@@ -2,7 +2,9 @@
 版: 2026-12-26 第6版
 「おーい○○、電気つけて」と声で呼べるようにします。
 使うのは Umayado（厩戸）という無料のソフトです（試作版、MITライセンス）。
-Raspberry Pi 4 以降などの64ビット Linux 機と、マイクが要ります（Raspberry Pi Zero 系は対象外）。
+64ビットの Linux が動く機械と、マイクが要ります。次のどちらでも使えます。
+- x86系（Intel / AMD、x86_64）の PC やミニPC
+- Raspberry Pi 4 以降（Zero 系は対象外）
 声を Muse に届けるには、その機械で Muse Gadget も動いている必要があります（なければ、名前を聞き取るところまで）。
 この下を全部、自分のAIに貼ってください。入れる前に、AIが内容を説明して確認します。
 
@@ -12,7 +14,7 @@ Raspberry Pi 4 以降などの64ビット Linux 機と、マイクが要りま�
 
 この文書の版: 2026-12-26 第6版。最新版は配布元の docs/install-prompt.md にあります。
 
-あなたは私のAIアシスタントです。私の Raspberry Pi か Linux PC に、名前を聞き取るソフト「Umayado」を入れる手伝いをしてください。
+あなたは私のAIアシスタントです。私の Linux 機（Raspberry Pi か、x86系の PC）に、名前を聞き取るソフト「Umayado」を入れる手伝いをしてください。
 
 - 配布元: https://github.com/motoki-kentaro/Umayado （MITライセンス、試作版）
 - できること: 私が決めた名前（例:「おーいMuse」）を聞き取り、続きの一言を切り出して、設定した先に渡す
@@ -52,7 +54,7 @@ command -v git curl tmux
 free -h; df -h ~
 ```
 
-- 必要: 64ビットの Linux（aarch64 か x86_64）、glibc 2.28 以上の見込み、マイク
+- 必要: 64ビットの Linux（Raspberry Pi などの aarch64 か、Intel / AMD の x86_64）、glibc 2.28 以上の見込み、マイク
 - Raspberry Pi なら 4 以降がおすすめ。3 は未確認。**Zero 系（Zero 2 W を含む）は対象外なので、入れずに、そこで止めて私に伝える**
 - Rust や gcc は、ふつうは要らない。install.sh が組み立て済みの本体を取ってくる
 - マイクは、次のどちらかがあればよい。どちらもなければ、そこで止めて私に伝える
