@@ -132,6 +132,12 @@ You can also choose to send only text transcribed on the device instead of your 
 On existing recordings of one speaker, this check wrongly stopped 0 of 46 real calls with a four-mora name and 2 of 27 with "Ōi Muse". It has not been checked on another day or with other speakers.
 **Once enabled, sounds from your room are also sent to Muse whenever Umayado mishears.**
 
+### Ignoring quiet sounds (off by default)
+
+Three settings ignore sounds that are too quiet, for when a TV across the room triggers the name or gets appended to your phrase.
+They compare in dB with your enrolled voice, or with the call you just made. They do not help when the TV is as loud as you are, or with a microphone that adjusts its own gain.
+`umayado levels` shows, from your own recordings, how many would be dropped at each value. See [docs/tuning.md](docs/tuning.md) (in Japanese); you can hand it to your AI assistant.
+
 ## How it works
 
 1. Capture audio from the USB microphone and convert it to 16 kHz mono

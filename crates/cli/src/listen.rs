@@ -706,6 +706,8 @@ mod tests {
             distance: 0.05,
             ref_index: 0,
             steps: 1,
+            level_db: 0.0,
+            quiet: false,
         }
     }
 

@@ -216,6 +216,25 @@ pub fn crop_reference_checked(x: &[f32], sample_rate: u32) -> Option<Crop> {
     })
 }
 
+/// 声の大きさ [dBFS]: 10ms ごとの RMS の、上から 1 割の所。音量の正規化の前の音で測る。
+pub fn voice_level(x: &[f32], sample_rate: u32) -> f64 {
+    let h = (sample_rate / 100).max(1) as usize;
+    let mut db: Vec<f64> = x
+        .chunks_exact(h)
+        .map(|f| {
+            let p = f.iter().map(|&v| v as f64 * v as f64).sum::<f64>() / h as f64;
+            10.0 * p.max(1e-12).log10()
+        })
+        .collect();
+    db.sort_by(f64::total_cmp);
+    db.get(db.len() * 9 / 10).copied().unwrap_or(-120.0)
+}
+
+/// 登録した声より小さすぎるか。`below` が 0 なら、いつも偽。
+fn too_quiet(level_db: f64, below: f64) -> bool {
+    below > 0.0 && level_db <= -below
+}
+
 /// numpy.percentile と同じ線形補間。
 fn percentile(v: &[f64], q: f64) -> f64 {
     let mut s = v.to_vec();
@@ -247,6 +266,8 @@ pub struct Step {
     pub distance: f64,
     /// 最小距離だった参照の番号。
     pub ref_index: usize,
+    /// 比べた部分の声の大きさ。登録した声との差（小さいほうが負） [dB]。
+    pub level_db: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,11 +290,19 @@ pub struct Event {
     pub ref_index: usize,
     /// 区間に含まれた比較の回数。
     pub steps: u32,
+    /// いちばん近かった比較での、登録した声との大きさの差 [dB]。
+    pub level_db: f64,
+    /// しきい値には届いたが、音が小さすぎるので反応しなかった（候補のときだけ）。
+    pub quiet: bool,
 }
 
 /// 登録した参照。
 pub struct References {
     feats: Vec<Features>,
+    /// 登録音の長さ [サンプル]。
+    lens: Vec<usize>,
+    /// 登録した声の大きさ（中央） [dBFS]。
+    level: f64,
 }
 
 impl References {
@@ -288,10 +317,18 @@ impl References {
     pub fn frames(&self) -> Vec<usize> {
         self.feats.iter().map(|f| f.len()).collect()
     }
+
+    /// 登録した声の大きさ（各登録音の中央） [dBFS]。
+    pub fn level(&self) -> f64 {
+        self.level
+    }
 }
 
 pub struct NameDetector {
     cfg: WakeConfig,
+    rate: u32,
+    /// 登録した声より、これ以上小さい音には反応しない [dB]。0 なら使わない。
+    quiet_below: f64,
     embedder: Embedder,
     refs: References,
     buf: Vec<f32>,
@@ -325,8 +362,14 @@ impl NameDetector {
         let embedder = Embedder::new(model, cfg.intra_threads.max(1))?;
         Ok(Self {
             cfg,
+            rate: sample_rate,
+            quiet_below: 0.0,
             embedder,
-            refs: References { feats: Vec::new() },
+            refs: References {
+                feats: Vec::new(),
+                lens: Vec::new(),
+                level: 0.0,
+            },
             buf: vec![0.0; n_buf],
             work: Vec::with_capacity(n_buf),
             slide,
@@ -339,6 +382,12 @@ impl NameDetector {
 
     pub fn config(&self) -> &WakeConfig {
         &self.cfg
+    }
+
+    /// 登録した声より `db` 以上小さい音には、距離が近くても反応しない。0 なら使わない。
+    /// 落とした分は、候補（`Event::quiet`）として残す。
+    pub fn set_quiet_below(&mut self, db: f64) {
+        self.quiet_below = db;
     }
 
     /// 検出したらバッファを 0 で埋めるか（既定 true）。false は距離の記録用。
@@ -368,7 +417,13 @@ impl NameDetector {
         if feats.is_empty() {
             return Err(WakeError::Config("参照がない".into()));
         }
-        self.refs = References { feats };
+        let mut level: Vec<f64> = segs.iter().map(|s| voice_level(s, self.rate)).collect();
+        level.sort_by(f64::total_cmp);
+        self.refs = References {
+            feats,
+            lens: segs.iter().map(Vec::len).collect(),
+            level: percentile(&level, 50.0),
+        };
         Ok(())
     }
 
@@ -446,7 +501,11 @@ impl NameDetector {
         }
         let f = self.embedder.embed(&self.work)?;
         let (distance, ref_index) = self.min_distance(&f);
+        // 登録音と同じ長さの、末尾の部分の大きさ。
+        let from = self.buf.len() - self.refs.lens[ref_index].min(self.buf.len());
+        let level_db = voice_level(&self.buf[from..], self.rate) - self.refs.level;
         Ok(Step {
+            level_db,
             end: self.pos,
             distance,
             ref_index,
@@ -457,6 +516,8 @@ impl NameDetector {
         let n_buf = self.buf.len() as u64;
         let start = s.end.saturating_sub(n_buf);
         if s.distance < self.cfg.candidate_threshold {
+            let hit = s.distance < self.cfg.threshold;
+            let quiet = too_quiet(s.level_db, self.quiet_below);
             let r = self.run.get_or_insert(Event {
                 kind: EventKind::Candidate,
                 start,
@@ -465,17 +526,23 @@ impl NameDetector {
                 distance: s.distance,
                 ref_index: s.ref_index,
                 steps: 0,
+                level_db: s.level_db,
+                quiet: false,
             });
             r.end = s.end;
             r.decided_at = s.end;
             r.steps += 1;
-            if s.distance < r.distance {
+            // 小さすぎて落とした比較のあとに、大きい声で届いたら、届いたほうの値を残す。
+            if s.distance < r.distance || (hit && !quiet && r.quiet) {
                 r.distance = s.distance;
                 r.ref_index = s.ref_index;
+                r.level_db = s.level_db;
             }
-            if s.distance < self.cfg.threshold {
+            r.quiet |= hit && quiet;
+            if hit && !quiet {
                 let mut ev = self.run.take().unwrap();
                 ev.kind = EventKind::Detection;
+                ev.quiet = false;
                 events.push(ev);
                 if self.reset_on_detect {
                     // 次のずらしの前に 0 で埋める（ずらした後も 0 のまま）。
@@ -525,6 +592,18 @@ mod tests {
         let mut z = vec![0.0f32; 10];
         normalize(&mut z, -25.0, 30.0);
         assert!(z.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn level_is_the_loud_part_and_the_line_can_be_off() {
+        // 声が 3 割、残りは静か。静かな部分の長さに引きずられない。
+        let mut x = vec![0.0001f32; 16_000];
+        x[..4_800].iter_mut().for_each(|v| *v = 0.01);
+        assert!((voice_level(&x, 16_000) + 40.0).abs() < 1e-3);
+        assert_eq!(voice_level(&[], 16_000), -120.0);
+        assert!(!too_quiet(-50.0, 0.0));
+        assert!(!too_quiet(-9.9, 10.0));
+        assert!(too_quiet(-10.0, 10.0));
     }
 
     #[test]
