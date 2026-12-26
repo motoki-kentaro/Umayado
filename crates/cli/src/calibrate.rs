@@ -5,7 +5,8 @@
 //! 時刻つきで出すので、聞いて本物だったら --exclude で除く。
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
@@ -101,8 +102,11 @@ pub fn without(
 struct Progress {
     /// ファイルごとの大きさ（音の長さの代わり）と、済んだ割合。
     files: Vec<(f64, f64)>,
+    /// 数え始めた時刻と、そのときに済んでいた割合。
     start: Instant,
-    next: Instant,
+    base: f64,
+    /// 次に知らせる時刻。None なら知らせない（録りながら計算しているあいだ）。
+    next: Option<Instant>,
 }
 
 /// 最初に知らせるまでと、その後の間隔。
@@ -110,29 +114,34 @@ const PROGRESS_FIRST: Duration = Duration::from_secs(10);
 const PROGRESS_EVERY: Duration = Duration::from_secs(30);
 
 impl Progress {
-    fn new(wavs: &[PathBuf]) -> Self {
-        let size = |p: &PathBuf| std::fs::metadata(p).map_or(0.0, |m| m.len() as f64);
-        let start = Instant::now();
-        Self {
-            files: wavs.iter().map(|p| (size(p), 0.0)).collect(),
-            start,
-            next: start + PROGRESS_FIRST,
-        }
+    fn done(&self) -> f64 {
+        let total: f64 = self.files.iter().map(|f| f.0).sum();
+        self.files.iter().map(|f| f.0 * f.1).sum::<f64>() / total
+    }
+
+    /// ここから先を知らせる。
+    fn show(&mut self, now: Instant) {
+        self.start = now;
+        self.base = if self.files.is_empty() {
+            0.0
+        } else {
+            self.done()
+        };
+        self.next = Some(now + PROGRESS_FIRST);
     }
 
     /// `i` 番のファイルが `part`（0〜1）まで済んだ。知らせる時なら、その 1 行を返す。
     fn update(&mut self, i: usize, part: f64, now: Instant) -> Option<String> {
         self.files[i].1 = part.min(1.0);
-        if now < self.next {
+        if self.next.is_none_or(|t| now < t) {
             return None;
         }
-        let total: f64 = self.files.iter().map(|f| f.0).sum();
-        let done = self.files.iter().map(|f| f.0 * f.1).sum::<f64>() / total;
-        if !(done > 0.0 && done < 1.0) {
+        let done = self.done();
+        if !(done > self.base && done < 1.0) {
             return None;
         }
-        self.next = now + PROGRESS_EVERY;
-        let left = (now - self.start).as_secs_f64() * (1.0 - done) / done;
+        self.next = Some(now + PROGRESS_EVERY);
+        let left = (now - self.start).as_secs_f64() * (1.0 - done) / (done - self.base);
         let left = if left < 60.0 {
             "1 分以内".to_string()
         } else {
@@ -142,57 +151,153 @@ impl Progress {
     }
 }
 
-/// 全部の窓の距離を、近い順に返す。
-pub fn scan(cfg: &Config, enroll: &Path, wavs: &[PathBuf]) -> Result<Vec<Near>> {
-    let mut cfg = cfg.clone();
-    cfg.wake.use_calibrated = false;
-    let rate = cfg.features.sample_rate;
-    let progress = Mutex::new(Progress::new(wavs));
-    let next = Mutex::new(0usize);
-    let found = Mutex::new(Vec::<Near>::new());
-    let work = || -> Result<()> {
-        let (mut det, _, _) = wakeio::build_detector(&cfg, enroll)?;
-        det.set_reset_on_detect(false);
-        loop {
-            let i = {
-                let mut n = next.lock().unwrap();
-                *n += 1;
-                *n - 1
-            };
-            let Some(p) = wavs.get(i) else {
-                return Ok(());
-            };
-            let x = wakeio::read_mono(p, rate)?;
-            let mut hp = HighPass::new(&cfg.highpass, rate)?;
-            det.reset();
-            let (mut buf, mut steps, mut ev) = (Vec::new(), Vec::new(), Vec::new());
-            for (k, c) in x.chunks(rate as usize).enumerate() {
-                buf.clear();
-                hp.process_into(c, &mut buf);
-                det.push(&buf, &mut steps, &mut ev)?;
-                let part = ((k + 1) * rate as usize) as f64 / x.len() as f64;
-                let line = progress.lock().unwrap().update(i, part, Instant::now());
-                if let Some(l) = line {
-                    println!("{l}");
-                }
+struct Work {
+    wavs: Vec<PathBuf>,
+    /// 次に計算するファイル。
+    next: usize,
+    /// もう増えない。
+    closed: bool,
+    found: Vec<Near>,
+    progress: Progress,
+}
+
+struct Shared {
+    cfg: Config,
+    enroll: PathBuf,
+    work: Mutex<Work>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn work(&self) -> MutexGuard<'_, Work> {
+        self.work.lock().unwrap()
+    }
+}
+
+/// 全部の窓の距離を、裏で計算する。録りながらでも、録り終えたファイルから順に渡せる。
+pub struct Scanner {
+    shared: Arc<Shared>,
+    workers: Vec<JoinHandle<Result<()>>>,
+}
+
+impl Scanner {
+    pub fn start(cfg: &Config, enroll: &Path) -> Self {
+        let mut cfg = cfg.clone();
+        cfg.wake.use_calibrated = false;
+        let mut s = Self {
+            shared: Arc::new(Shared {
+                cfg,
+                enroll: enroll.to_path_buf(),
+                work: Mutex::new(Work {
+                    wavs: Vec::new(),
+                    next: 0,
+                    closed: false,
+                    found: Vec::new(),
+                    progress: Progress {
+                        files: Vec::new(),
+                        start: Instant::now(),
+                        base: 0.0,
+                        next: None,
+                    },
+                }),
+                changed: Condvar::new(),
+            }),
+            workers: Vec::new(),
+        };
+        s.spawn();
+        s
+    }
+
+    fn spawn(&mut self) {
+        let shared = self.shared.clone();
+        self.workers.push(std::thread::spawn(move || {
+            // SAFETY: このスレッドの優先度を下げるだけ。録音や見張り役の邪魔をしない。失敗しても困らない。
+            unsafe {
+                let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+                libc::setpriority(libc::PRIO_PROCESS, tid, 10);
             }
-            let mut out = found.lock().unwrap();
-            for s in steps {
-                out.push((s.distance, i, s.end as f64 / rate as f64));
-            }
+            run_worker(&shared)
+        }));
+    }
+
+    /// 書き終えたファイルを足す。
+    pub fn push(&self, wav: PathBuf) {
+        let size = std::fs::metadata(&wav).map_or(0.0, |m| m.len() as f64);
+        let mut w = self.shared.work();
+        w.wavs.push(wav);
+        w.progress.files.push((size, 0.0));
+        self.shared.changed.notify_all();
+    }
+
+    /// 残りを計算し終えるまで待ち、ファイルの一覧と、全部の窓を近い順に返す。
+    pub fn finish(mut self) -> Result<(Vec<PathBuf>, Vec<Near>)> {
+        let left = {
+            let mut w = self.shared.work();
+            w.closed = true;
+            w.progress.show(Instant::now());
+            self.shared.changed.notify_all();
+            w.wavs.len() - w.next
+        };
+        // 見張り役などの邪魔をしないよう、2 つまで。
+        if left > 1 {
+            self.spawn();
         }
-    };
-    // 見張り役などの邪魔をしないよう、2 つまで。
-    std::thread::scope(|s| -> Result<()> {
-        let hs: Vec<_> = (0..wavs.len().min(2)).map(|_| s.spawn(work)).collect();
-        for h in hs {
+        for h in self.workers.drain(..) {
             h.join().expect("計算のスレッドが落ちた")?;
         }
-        Ok(())
-    })?;
-    let mut found = found.into_inner().unwrap();
-    found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Ok(found)
+        let mut w = self.shared.work();
+        let mut found = std::mem::take(&mut w.found);
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok((std::mem::take(&mut w.wavs), found))
+    }
+}
+
+fn run_worker(s: &Shared) -> Result<()> {
+    let rate = s.cfg.features.sample_rate;
+    let (mut det, _, _) = wakeio::build_detector(&s.cfg, &s.enroll)?;
+    det.set_reset_on_detect(false);
+    loop {
+        let (i, p) = {
+            let mut w = s.work();
+            while w.next == w.wavs.len() && !w.closed {
+                w = s.changed.wait(w).unwrap();
+            }
+            let i = w.next;
+            let Some(p) = w.wavs.get(i).cloned() else {
+                return Ok(());
+            };
+            w.next += 1;
+            (i, p)
+        };
+        let x = wakeio::read_mono(&p, rate)?;
+        let mut hp = HighPass::new(&s.cfg.highpass, rate)?;
+        det.reset();
+        let (mut buf, mut steps, mut ev) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, c) in x.chunks(rate as usize).enumerate() {
+            buf.clear();
+            hp.process_into(c, &mut buf);
+            det.push(&buf, &mut steps, &mut ev)?;
+            let part = ((k + 1) * rate as usize) as f64 / x.len() as f64;
+            let line = s.work().progress.update(i, part, Instant::now());
+            if let Some(l) = line {
+                println!("{l}");
+            }
+        }
+        s.work().found.extend(
+            steps
+                .iter()
+                .map(|t| (t.distance, i, t.end as f64 / rate as f64)),
+        );
+    }
+}
+
+/// 全部の窓の距離を、近い順に返す。
+pub fn scan(cfg: &Config, enroll: &Path, wavs: &[PathBuf]) -> Result<Vec<Near>> {
+    let s = Scanner::start(cfg, enroll);
+    for w in wavs {
+        s.push(w.clone());
+    }
+    Ok(s.finish()?.1)
 }
 
 /// しきい値。最小距離 × 0.9。ただし設定の上限を超えない。
@@ -213,11 +318,9 @@ pub fn save(cfg: &Config, enroll: &Path, found: &[Near], exclude: &[String]) -> 
         minutes: minutes(cfg, found),
         created: localtime::iso(SystemTime::now()),
         excluded: exclude.to_vec(),
+        aging: false,
     });
-    let p = enroll.join("enroll.json");
-    let tmp = enroll.join("enroll.json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&en)?)?;
-    std::fs::rename(&tmp, &p)?;
+    wakeio::save_enrollment(enroll, &en)?;
     println!(
         "しきい値 {threshold:.5}（最小距離 {min:.5} × {FACTOR}{}）を {} に書いた",
         if threshold < min * FACTOR {
@@ -225,7 +328,7 @@ pub fn save(cfg: &Config, enroll: &Path, found: &[Near], exclude: &[String]) -> 
         } else {
             ""
         },
-        p.display()
+        enroll.join("enroll.json").display()
     );
     Ok(threshold)
 }
@@ -249,8 +352,12 @@ mod tests {
         let mut p = Progress {
             files: vec![(300.0, 0.0), (100.0, 0.0)],
             start: t0,
-            next: t0 + PROGRESS_FIRST,
+            base: 0.0,
+            next: None,
         };
+        // 録りながら計算しているあいだは、黙っている。
+        assert_eq!(p.update(1, 0.0, at(60)), None);
+        p.show(t0);
         assert_eq!(p.update(1, 0.5, at(5)), None);
         // 400 のうち 100 が済んだ。60 秒かかったので、残りは 3 分。
         assert_eq!(
@@ -263,6 +370,19 @@ mod tests {
             "  計算中 92%（残り 1 分以内）"
         );
         assert_eq!(p.update(0, 1.0, at(200)), None);
+
+        // 録りながら半分済んでいたなら、残りは、そのあとの速さで見積もる。
+        let mut p = Progress {
+            files: vec![(100.0, 1.0), (100.0, 0.0)],
+            start: t0,
+            base: 0.0,
+            next: None,
+        };
+        p.show(at(1000));
+        assert_eq!(
+            p.update(1, 0.25, at(1060)).unwrap(),
+            "  計算中 62%（残り 約 3 分）"
+        );
     }
 
     #[test]

@@ -40,6 +40,9 @@ pub struct Calibrated {
     pub created: String,
     /// 除いた所（本物の呼びかけなど。「ファイル:開始-終了」）。
     pub excluded: Vec<String>,
+    /// 慣らし（aging.rs）で決める。部屋の音を先に聞いて決めたなら false。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aging: bool,
 }
 
 fn default_phrase() -> String {
@@ -146,6 +149,18 @@ pub fn load_enrollment(dir: &Path) -> Result<Enrollment> {
     let text = std::fs::read_to_string(&p)
         .with_context(|| format!("登録がない: {}（先に enroll する）", p.display()))?;
     serde_json::from_str(&text).with_context(|| format!("{} の形式が不正", p.display()))
+}
+
+/// 書きかけを残さないよう、別名で書いてから置き換える。
+pub fn write_atomic(path: &Path, text: &str) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text).with_context(|| format!("{} を書けない", tmp.display()))?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn save_enrollment(dir: &Path, en: &Enrollment) -> Result<()> {
+    write_atomic(&dir.join("enroll.json"), &serde_json::to_string_pretty(en)?)
 }
 
 /// 登録した参照（ハイパス後に切り出した音）。

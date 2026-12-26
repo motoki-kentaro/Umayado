@@ -59,6 +59,8 @@ pub struct WakeConfig {
     pub use_calibrated: bool,
     /// calibrate が決めるしきい値の上限。ふだんの音が静かすぎると、最小距離だけでは緩くなりすぎるため。
     pub max_threshold: f64,
+    /// 慣らしが終わるまで使う、仮のしきい値（厳しめ）。
+    pub provisional_threshold: f64,
 }
 
 impl Default for WakeConfig {
@@ -79,6 +81,7 @@ impl Default for WakeConfig {
             match_mode: MatchMode::Full,
             use_calibrated: false,
             max_threshold: 0.093,
+            provisional_threshold: 0.070,
         }
     }
 }
@@ -382,6 +385,12 @@ impl NameDetector {
 
     pub fn config(&self) -> &WakeConfig {
         &self.cfg
+    }
+
+    /// 待ち受けを止めずに、検出のしきい値だけを変える。
+    pub fn set_threshold(&mut self, t: f64) {
+        self.cfg.threshold = t;
+        self.cfg.candidate_threshold = self.cfg.candidate_threshold.max(t);
     }
 
     /// 登録した声より `db` 以上小さい音には、距離が近くても反応しない。0 なら使わない。

@@ -10,6 +10,7 @@ use umayado_audio::wav::{MonoWavWriter, read_wav};
 use umayado_core::config::CaptureBackend;
 use umayado_core::{Config, FrontEnd, HighPass, spsc};
 
+mod aging;
 mod calibrate;
 mod collect;
 mod detect;
@@ -80,9 +81,9 @@ enum Cmd {
         /// この段階からやり直す（前の登録は消さずに残す）
         #[arg(long, value_enum)]
         redo: Option<setup::Step>,
-        /// 部屋の音を聞く長さ [分]
-        #[arg(long, default_value_t = 30)]
-        minutes: u32,
+        /// すぐ使い始めずに、先に部屋の音をこの長さ [分] だけ聞いて、しきい値を決める（--redo calibrate なら、省くと 30）
+        #[arg(long)]
+        minutes: Option<u32>,
         /// 試験用: マイクの代わりに、このフォルダの mic/ ambient/ try/ の WAV を名前順に使う
         #[arg(long, hide = true)]
         test_wavs: Option<PathBuf>,

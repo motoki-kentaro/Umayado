@@ -257,7 +257,7 @@ else
 fi
 
 say ""
-say "次は、マイクと名前の設定です（40分ほど。途中でやめても続きからできます）:"
+say "次は、マイクと名前の設定です（10分ほど。途中でやめても続きからできます）:"
 case ":$PATH:" in *":$BIN:"*) run=umayado ;; *) run="$BIN/umayado" ;; esac
 [ "$DATA" = "$HOME/.local/share/umayado" ] || run="$run --home '$DATA'"
 say "  $run setup"

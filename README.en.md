@@ -101,13 +101,18 @@ Only if you build it yourself (`./install.sh --build`) do you need Rust 1.92 or 
 
 ```
 ./install.sh        # downloads the prebuilt binary into ~/.local/bin; asks before installing anything missing
-umayado setup       # microphone, name, voice registration (5 takes), threshold (30 min), trial, autostart
+umayado setup       # microphone, name, voice registration (5 takes), trial, autostart
 ```
 
 If there is no prebuilt binary for this version yet, or it cannot be downloaded, `install.sh` builds from source instead.
 If you changed the source, build it with `./install.sh --build`.
 
 You can stop `setup` at any time and run the same command to continue. To redo a step, use for example `umayado setup --redo enroll`.
+
+**Right after installation**, Umayado runs with a strict provisional threshold, so it misses more calls: on one developer's recordings, an estimated 6 in 10 calls got through at the first try. If it does not react, call again within 10 seconds.
+Once it has heard 30 minutes of voices or other sounds in the room (quiet minutes do not count), it sets the threshold for your room, once.
+Calls that never got through cannot be told apart from room sounds and can keep the threshold strict. To correct it, list recordings in `data/heard/marks.tsv` as `file<TAB>real` or `file<TAB>false`.
+To set the threshold first instead, run `umayado setup --redo calibrate` and let it listen to the room for 30 minutes.
 
 Two files are not included. `install.sh` shows the source, size and license, and downloads them only if you agree.
 
@@ -143,7 +148,7 @@ They compare in dB with your enrolled voice, or with the call you just made. The
 1. Capture audio from the USB microphone and convert it to 16 kHz mono
 2. Remove low rumble with a 100 Hz high-pass filter
 3. Turn the last 2 seconds into embeddings and compare them with the registered voice using DTW (dynamic time warping)
-4. Report a detection when the distance is below the threshold. The threshold is set for each registration from the everyday sound of the room
+4. Report a detection when the distance is below the threshold. The threshold is set for each registration from the everyday sound of the room (a strict provisional value is used until then)
 5. If speech follows the name, cut it out up to its end, save it and notify the hooks
 
 ## Roadmap
