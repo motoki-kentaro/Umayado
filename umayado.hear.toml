@@ -71,6 +71,7 @@ tail_s = 0.3               # 言い終わりの後ろに付ける音 [秒]
 lead_s = 0.5               # 名前の前に付ける音 [秒]
 voice_over_floor_db = 8.0  # 声とみなす、背景との差 [dB]
 voice_below_name_db = 20.0 # 声とみなす、名前を呼んだ声との差の上限 [dB]
+start_near_s = 0.1         # hear.start_below_name_db を超える音が、合わせてこれだけ要る [秒]
 gap_s = 0.2                # 名前と続きのあいだの切れ目とみなす静けさ [秒]
 min_joined_s = 0.35        # 切れ目なしに続くとき、続きの声とみなす長さ [秒]
 dip_db = 10.0              # 声がこれだけ下がって戻ったら谷とみなす。のばした「まー」と言葉を分ける [dB]
@@ -85,6 +86,10 @@ out_dir = "data/heard"
 keep_days = 7.0
 max_bytes = 1073741824
 pause_switch = "umayado-pause"  # このファイルが $XDG_RUNTIME_DIR にある間は、マイクを離して何も聞かない（空なら使わない）
+# 大きさの線。どれも絶対値ではなく差 [dB]。0 で切。決め方と戻し方は docs/tuning.md、手持ちの録音での見積もりは umayado levels
+wake_below_enroll_db = 0.0      # 登録した声より、これ以上小さい音には反応しない（遠くのテレビ）。試すなら 10
+end_below_name_db = 0.0         # 今呼んだ声より、これ以上小さい音では、言い終わりを延ばさない（後ろのテレビ）。試すなら 14
+start_below_name_db = 0.0       # 今呼んだ声より、これ以上小さい音だけでは、続きが始まったとみなさない（名前だけ呼んだとき）。試すなら 10
 
 [dictation]
 # 書き起こし（試作、初めは無効）。名前のあとの一言を文字にして、transcript としてフックに渡す。docs/dictation.md

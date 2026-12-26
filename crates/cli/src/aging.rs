@@ -119,6 +119,8 @@ pub struct Aging {
     provisional: f64,
     max: f64,
     candidate: f64,
+    /// 大きさの線（hear.wake_below_enroll_db）。0 なら使わない。
+    quiet_below: f64,
 }
 
 /// 慣らしを始めるときの登録の値。
@@ -183,6 +185,7 @@ impl Aging {
             provisional: cfg.wake.provisional_threshold,
             max: cfg.wake.max_threshold,
             candidate: cfg.wake.candidate_threshold,
+            quiet_below: cfg.hear.wake_below_enroll_db as f64,
         }))
     }
 
@@ -273,6 +276,8 @@ impl Aging {
             return Ok(None);
         }
         let (min, new) = self.decide();
+        // 保存した値を読み直すと、末尾の桁が変わることがある。
+        let same = (new - threshold).abs() < 1e-9;
         if finished {
             println!("慣らしが終わった。しきい値 {threshold:.4} → {new:.4}");
             if new == self.provisional {
@@ -289,10 +294,10 @@ impl Aging {
                     n.clip
                 );
             }
-        } else if new != threshold {
+        } else if !same {
             println!("marks.tsv の印に合わせた。しきい値 {threshold:.4} → {new:.4}");
         }
-        if !finished && new == threshold {
+        if !finished && same {
             return Ok(None);
         }
         let excluded = self
@@ -391,6 +396,14 @@ impl Aging {
             else {
                 continue;
             };
+            // 今の大きさの線で防げる音なら、しきい値は厳しくしなくてよい。
+            let quiet = self.quiet_below > 0.0
+                && v["level_db"]
+                    .as_f64()
+                    .is_some_and(|l| l <= -self.quiet_below);
+            if quiet {
+                continue;
+            }
             if ts >= self.state.enrolled.as_str() && self.marks.get(clip) == Some(&Mark::Wrong) {
                 min = Some(min.map_or(d, |m| m.min(d)));
             }
@@ -528,7 +541,7 @@ mod tests {
         assert_eq!(r.t, r.cfg.wake.candidate_threshold * FACTOR);
         std::fs::write(
             r.dir.join("heard.jsonl"),
-            "{\"clip\":\"tv.wav\",\"ts\":\"2026-12-26T01:00:00+09:00\",\"distance\":0.05}\n\
+            "{\"clip\":\"tv.wav\",\"ts\":\"2026-12-26T01:00:00+09:00\",\"distance\":0.05,\"level_db\":-12.0}\n\
              {\"clip\":\"old.wav\",\"ts\":\"2026-12-01T01:00:00+09:00\",\"distance\":0.01}\n",
         )
         .unwrap();
@@ -539,6 +552,11 @@ mod tests {
         let mut a = r.load().unwrap();
         r.pass(&mut a, 1);
         assert!((r.saved() - 0.045).abs() < 1e-9);
+        // 大きさの線で防げるようになったら、その印では厳しくしない。
+        r.cfg.hear.wake_below_enroll_db = 10.0;
+        let mut a = r.load().unwrap();
+        r.pass(&mut a, 1);
+        assert!((r.saved() - r.cfg.wake.candidate_threshold * FACTOR).abs() < 1e-9);
     }
 
     #[test]

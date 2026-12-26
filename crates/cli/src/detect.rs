@@ -121,6 +121,8 @@ pub fn run(cfg: &Config, a: Args) -> Result<()> {
                 "distance": e.distance,
                 "ref": en.takes[e.ref_index].style,
                 "steps": e.steps,
+                "level_db": e.level_db,
+                "quiet": e.quiet,
             })).collect::<Vec<_>>(),
         }));
     }

@@ -28,6 +28,17 @@ pub struct UtteranceConfig {
     pub voice_over_floor_db: f32,
     /// 声とみなす、名前を呼んだ声との差の上限 [dB]。
     pub voice_below_name_db: f32,
+    /// 言い終わりを決めるときだけ使う、名前を呼んだ声との差の上限 [dB]。これより小さい音（テレビなど）が
+    /// 続いていても、言い終わりを延ばさない。始まりの判断は変えない。0 なら使わない。
+    /// 設定ファイルでは [hear] に書く。
+    #[serde(skip)]
+    pub end_below_name_db: f32,
+    /// 続きの声が始まったとみなすのに要る、大きめの音。名前を呼んだ声との差がこれより小さい音が、
+    /// 合わせて start_near_s 要る [dB]。名前だけ呼んだあとのテレビの声を、続きと取り違えないため。0 なら使わない。
+    /// 設定ファイルでは [hear] に書く。
+    #[serde(skip)]
+    pub start_below_name_db: f32,
+    pub start_near_s: f32,
     /// これだけ静かなら、名前と続きのあいだの切れ目とみなす [秒]。
     pub gap_s: f32,
     /// 切れ目なしに続くとき、続きの声とみなす長さ [秒]。音の大きさの谷（dip_db）も要る。
@@ -53,6 +64,9 @@ impl Default for UtteranceConfig {
             lead_s: 0.5,
             voice_over_floor_db: 8.0,
             voice_below_name_db: 20.0,
+            end_below_name_db: 0.0,
+            start_below_name_db: 0.0,
+            start_near_s: 0.1,
             gap_s: 0.2,
             min_joined_s: 0.35,
             dip_db: 10.0,
@@ -96,6 +110,13 @@ struct Active {
     silence: u32,
     speech: bool,
     last_voiced: u64,
+    /// 言い終わりだけに使う高めの線 [dB] と、それを超えた音の長さ、最後の位置。
+    near_db: Option<f64>,
+    near_run: u32,
+    near_last: u64,
+    /// 始まりの判断に使う線 [dB] と、それを超えた音の長さ。
+    loud_db: Option<f64>,
+    loud: u32,
     /// 谷を探すための、山と、山のあとの底 [dB]。
     peak: f64,
     bottom: f64,
@@ -204,12 +225,19 @@ impl UtteranceCutter {
             .copied()
             .map_or(f64::NEG_INFINITY, f64::from);
         let lead = (self.cfg.lead_s as f64 * self.rate) as u64;
+        let threshold_db = (floor + self.cfg.voice_over_floor_db as f64)
+            .max(level - self.cfg.voice_below_name_db as f64);
+        let line = |below: f32| (below > 0.0).then(|| (level - below as f64).max(threshold_db));
         self.active = Some(Active {
             name_at,
             start: name_at.saturating_sub(name_len + lead),
             first,
-            threshold_db: (floor + self.cfg.voice_over_floor_db as f64)
-                .max(level - self.cfg.voice_below_name_db as f64),
+            threshold_db,
+            near_db: line(self.cfg.end_below_name_db),
+            near_run: 0,
+            near_last: name_at,
+            loud_db: line(self.cfg.start_below_name_db),
+            loud: 0,
             joined: true,
             voiced: 0,
             run: 0,
@@ -234,6 +262,7 @@ impl UtteranceCutter {
         let min_joined = self.frames(self.cfg.min_joined_s);
         let long_joined = self.frames(self.cfg.long_joined_s);
         let min_run = self.frames(self.cfg.min_run_s).max(1);
+        let need_loud = self.frames(self.cfg.start_near_s);
         let min_after = self.frames(self.cfg.min_after_gap_s);
         let end_silence = self.frames(self.cfg.end_silence_s);
         let timeout = self.frames(self.cfg.start_timeout_s) as u64;
@@ -257,6 +286,17 @@ impl UtteranceCutter {
         } else {
             a.silence += 1;
         }
+        if let Some(line) = a.near_db {
+            a.near_run = if self.db[i] as f64 > line {
+                a.near_run + 1
+            } else {
+                0
+            };
+            if a.near_run >= min_run {
+                a.near_last = (k + 1) * h;
+            }
+        }
+        a.loud += a.loud_db.is_some_and(|line| self.db[i] as f64 > line) as u32;
         // 谷: 30ms の平均で見る（1 フレームの揺れを数えない）。
         if i >= 2 {
             let v = (i - 2..=i).map(|j| self.db[j] as f64).sum::<f64>() / 3.0;
@@ -275,18 +315,26 @@ impl UtteranceCutter {
             } else {
                 a.voiced >= min_after
             };
+            a.speech &= a.loud_db.is_none() || a.loud >= need_loud;
             if !a.speech && a.silence >= gap {
                 // 名前の残りか、短い物音。数え直す。
                 a.joined = false;
                 a.voiced = 0;
+                a.loud = 0;
             }
+        }
+        if a.speech && a.near_db.is_some() {
+            a.last_voiced = a.near_last;
+            a.silence = (k + 1).saturating_sub(a.near_last / h) as u32;
         }
         let decided_at = (k + 1) * h;
         let elapsed = k + 1 - a.first;
         let done = if a.speech {
             a.silence >= end_silence || elapsed >= max
         } else {
-            (elapsed >= timeout && a.voiced == 0) || elapsed >= max
+            // 大きめの音を待っているときは、小さい音（テレビなど）が続いていても、待つのをやめる。
+            let waiting = a.voiced == 0 || (a.loud_db.is_some() && a.loud == 0);
+            (elapsed >= timeout && waiting) || elapsed >= max
         };
         if !done {
             return;
@@ -347,6 +395,34 @@ mod tests {
     const VOICE: f32 = 0.03;
     fn s(v: u64) -> f64 {
         v as f64 / SR as f64
+    }
+
+    /// 声と雑音の差が小さい部屋では、言い終わりと始まりの線は、背景から決まる線より厳しくならない。
+    #[test]
+    fn lines_do_nothing_when_the_voice_is_close_to_the_noise() {
+        // 背景 -50.5dB、名前 -35.4dB、命令 -41.4dB。
+        let x = sound(&[
+            (3.0, 0.003),
+            (1.0, 0.017),
+            (0.3, 0.003),
+            (1.2, 0.0085),
+            (3.0, 0.003),
+        ]);
+        let run = |end: f32, start: f32| {
+            let cfg = UtteranceConfig {
+                end_below_name_db: end,
+                start_below_name_db: start,
+                ..Default::default()
+            };
+            let (mut c, mut out) = (UtteranceCutter::new(cfg, SR), Vec::new());
+            c.push(&x[..4 * SR as usize], &mut out);
+            c.begin(4 * SR as u64, SR as u64, &mut out);
+            c.push(&x[4 * SR as usize..], &mut out);
+            out
+        };
+        let off = run(0.0, 0.0);
+        assert!(matches!(off[..], [Outcome::Speech { .. }]), "{off:?}");
+        assert_eq!(run(14.0, 10.0), off);
     }
 
     #[test]
@@ -455,6 +531,83 @@ mod tests {
             panic!("{a:?}")
         };
         assert!((s(speech_end) - 4.2).abs() < 0.02, "{}", s(speech_end));
+    }
+
+    fn cut_with(cfg: UtteranceConfig, x: &[f32], chunk: usize, late: usize) -> Vec<Outcome> {
+        let mut c = UtteranceCutter::new(cfg, SR);
+        let (mut out, mut begun) = (Vec::new(), false);
+        for (i, p) in x.chunks(chunk).enumerate() {
+            c.push(p, &mut out);
+            if !begun && (i + 1) * chunk >= 48_000 + late {
+                c.begin(48_000, 16_000, &mut out);
+                begun = true;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn quieter_sound_after_the_command_does_not_extend_it() {
+        // 命令が 4.2 秒で終わり、名前より 17dB 小さいテレビが続く。
+        let tv = VOICE * 0.14;
+        let x = sound(&[
+            (2.0, QUIET),
+            (1.5, VOICE),
+            (0.05, QUIET),
+            (0.65, VOICE),
+            (6.0, tv),
+            (3.0, QUIET),
+        ]);
+        let end = |cfg: UtteranceConfig| {
+            let a = cut_with(cfg.clone(), &x, 320, 0);
+            assert_eq!(a, cut_with(cfg.clone(), &x, 77, 0));
+            assert_eq!(a, cut_with(cfg, &x, 320, 4_800));
+            let [Outcome::Speech { speech_end, .. }] = a[..] else {
+                panic!("{a:?}")
+            };
+            s(speech_end)
+        };
+        assert!((end(UtteranceConfig::default()) - 10.2).abs() < 0.02);
+        let on = UtteranceConfig {
+            end_below_name_db: 14.0,
+            ..Default::default()
+        };
+        assert!((end(on) - 4.2).abs() < 0.02);
+    }
+
+    #[test]
+    fn quieter_sound_after_the_name_alone_is_not_a_command() {
+        let on = UtteranceConfig {
+            end_below_name_db: 14.0,
+            start_below_name_db: 10.0,
+            ..Default::default()
+        };
+        let x = |after: f32| {
+            sound(&[
+                (2.0, QUIET),
+                (1.0, VOICE),
+                (0.5, QUIET),
+                (1.0, VOICE * after),
+                (0.05, QUIET),
+                (8.0, VOICE * 0.14),
+                (3.0, QUIET),
+            ])
+        };
+        // テレビ（17dB 下）だけなら続きとみなさず、待ち時間の 4 秒で終わる。
+        let a = cut_with(on.clone(), &x(0.14), 320, 0);
+        let [Outcome::Nothing { decided_at, .. }] = a[..] else {
+            panic!("{a:?}")
+        };
+        assert!((s(decided_at) - 7.0).abs() < 0.02);
+        assert!(matches!(
+            cut_with(UtteranceConfig::default(), &x(0.14), 320, 0)[..],
+            [Outcome::Speech { .. }]
+        ));
+        // 少し小さいだけ（6dB 下）の命令は、続きとみなす。
+        assert!(matches!(
+            cut_with(on, &x(0.5), 320, 0)[..],
+            [Outcome::Speech { .. }]
+        ));
     }
 
     #[test]

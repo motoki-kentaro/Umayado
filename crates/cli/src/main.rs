@@ -18,6 +18,7 @@ mod dictation;
 mod enroll;
 mod hear;
 mod hooks;
+mod levels;
 mod listen;
 mod loadmon;
 mod localtime;
@@ -182,6 +183,29 @@ enum Cmd {
         #[arg(long, requires = "from_wav")]
         wav_hooks: bool,
     },
+    /// 大きさの線（hear の *_below_*_db）を決めるための表を出す。録音を読むだけで、設定は変えない。手順は docs/tuning.md
+    Levels {
+        /// 登録の名前。省略時は設定の hear.name
+        #[arg(long)]
+        name: Option<String>,
+        /// hear の保存先（省略時は設定の hear.out_dir）
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// 本物の呼びかけだけが入った録音（複数可）
+        #[arg(long, num_args = 1..)]
+        real: Vec<PathBuf>,
+        /// 呼びかけの入っていない、ふだんの部屋の録音（複数可）
+        #[arg(long, num_args = 1..)]
+        room: Vec<PathBuf>,
+        /// 本物かどうかの印（1行に「録音の名前<タブ>本物」か「違う」）。省略時は保存先の marks.tsv
+        #[arg(long)]
+        marks: Option<PathBuf>,
+        /// 機械が読める形（JSON）で出す
+        #[arg(long)]
+        json: bool,
+        #[arg(long, default_value = "data")]
+        data_dir: PathBuf,
+    },
     /// WAV を書き起こして表示する（書き起こしのモデルを入れてから。どこへも送らない）
     Transcribe {
         /// 入力 WAV（複数可）
@@ -273,6 +297,25 @@ fn main() -> Result<()> {
                 },
             )
         }
+        Cmd::Levels {
+            name,
+            out_dir,
+            real,
+            room,
+            marks,
+            json,
+            data_dir,
+        } => levels::run(
+            &cfg,
+            levels::Args {
+                enroll: &wakeio::enroll_dir(&data_dir, name.as_deref().unwrap_or(&cfg.hear.name)),
+                out_dir: out_dir.as_deref(),
+                real: &real,
+                room: &room,
+                marks: marks.as_deref(),
+                json,
+            },
+        ),
         Cmd::Transcribe { wavs } => dictation::run(&cfg, &wavs),
         Cmd::Highpass { wavs, out_dir } => highpass(&cfg, &wavs, &out_dir),
         Cmd::Enroll {
